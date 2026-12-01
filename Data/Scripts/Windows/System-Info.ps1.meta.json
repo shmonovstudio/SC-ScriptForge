@@ -11,7 +11,18 @@
     "cim",
     "summary"
   ],
-  "Translations": {},
+  "Translations": {
+    "ru": {
+      "Name": "Краткая сводка системы",
+      "Description": "Сводка о локальном Windows-компьютере: имя, версия и сборка ОС, время загрузки и объём оперативной памяти.",
+      "Notes": "Только чтение. Использует локальные классы CIM Win32_OperatingSystem и Win32_ComputerSystem. Не изменяет настройки и не удаляет файлы."
+    },
+    "en": {
+      "Name": "System summary",
+      "Description": "A summary of the local Windows computer: name, OS version and build, boot time and installed RAM.",
+      "Notes": "Read only. Uses the local CIM classes Win32_OperatingSystem and Win32_ComputerSystem. Does not change settings or delete files."
+    }
+  },
   "Favorite": false,
   "Created": "2026-10-31T00:00:00",
   "Updated": "2026-10-31T00:00:00"

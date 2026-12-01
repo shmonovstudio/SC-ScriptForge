@@ -44,7 +44,7 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
     private bool _running;
     private string _error = "";
     private string _notice = "";
-    private string _status = "Настройте входные данные";
+    private string _status = L("Настройте входные данные", "Configure the input data");
     private string _set = "";
     private string _log = "";
     private string _logPath = "";
@@ -80,13 +80,13 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
     public IReadOnlyList<ScriptParameterViewModel> PrimaryParameters => _fields.Where(x => x.IsPrimary).ToArray();
     public IReadOnlyList<ScriptParameterViewModel> OptionalParameters => _fields.Where(x => !x.IsPrimary).ToArray();
     public bool HasOptionalParameters => OptionalParameters.Count > 0;
-    public string OptionalHeader => $"Дополнительные параметры · {OptionalParameters.Count}";
+    public string OptionalHeader => L($"Дополнительные параметры · {OptionalParameters.Count}", $"Additional parameters · {OptionalParameters.Count}");
     public bool ShowOptionalParameters { get => _showOptional; set => Set(ref _showOptional, value); }
     public bool ShowTechnicalDetails { get => _showTechnical; set => Set(ref _showTechnical, value); }
     public ScriptParameterViewModel? FirstInvalidParameter => _fields.FirstOrDefault(x => x.HasError);
     public ScriptRunRecord? LastRun { get => _lastRun; private set { if (Set(ref _lastRun, value)) { Raise(nameof(RunButtonText)); Raise(nameof(OutcomeText)); Raise(nameof(StatusColor)); Raise(nameof(OutcomeColor)); } } }
-    public string RunButtonText => LastRun is null ? "Запустить задачу" : "Запустить ещё раз";
-    public string OutcomeText => IsRunning ? "Скрипт выполняется…" : LastRun?.Summary ?? "Запуск ещё не выполнялся";
+    public string RunButtonText => LastRun is null ? L("Запустить задачу", "Run task") : L("Запустить ещё раз", "Run again");
+    public string OutcomeText => IsRunning ? L("Скрипт выполняется…", "Script is running…") : LastRun?.Summary ?? L("Запуск ещё не выполнялся", "Not run yet");
     public string StatusColor => IsRunning ? "#087EFF" : HasError ? "#C4485D" : LastRun?.Color ?? "#52749A";
     public string OutcomeColor => IsRunning ? "#087EFF" : LastRun?.Color ?? "#52749A";
     public bool HasLog => LogText.Length > 0;
@@ -94,7 +94,7 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> ParameterSets => _definition?.ParameterSets ?? Array.Empty<string>();
     public bool HasParameterSets => ParameterSets.Count > 1;
     public bool HasNoParameters => !IsLoading && _definition is not null && Parameters.Count == 0;
-    public string ParameterCount => Parameters.Count + " параметров";
+    public string ParameterCount => Parameters.Count + L(" параметров", " parameters");
     public bool CanEdit => !IsRunning && !IsLoading && !IsChangingPolicy;
     public bool CanRun => CanEdit && _definition is not null;
     public bool IsChangingPolicy { get => _changingPolicy; private set { if (Set(ref _changingPolicy, value)) StateChanged(); } }
@@ -111,15 +111,15 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
             Raise(nameof(CanBypassOnce)); Raise(nameof(CanAllowLocalScripts));
         }
     }
-    public string PolicySummary => IsChangingPolicy ? "Применяем RemoteSigned…" : Policy?.Summary ?? "Политика не проверена. Обновите параметры скрипта.";
-    public string PolicyDetails => Policy?.Details ?? "Настройки запуска доступны после проверки политики выбранного PowerShell.";
+    public string PolicySummary => IsChangingPolicy ? L("Применяем RemoteSigned…", "Applying RemoteSigned…") : Policy?.Summary ?? L("Политика не проверена. Обновите параметры скрипта.", "The policy was not checked. Refresh the script parameters.");
+    public string PolicyDetails => Policy?.Details ?? L("Настройки запуска доступны после проверки политики выбранного PowerShell.", "Run settings become available after the policy of the selected PowerShell is checked.");
     public string PolicyRecoveryText => Policy is { IsManaged: true } ? Policy.Details
-        : "Если вы доверяете скрипту, разрешите один запуск с Bypass или включите локальные скрипты для вашей учётной записи.";
+        : L("Если вы доверяете скрипту, разрешите один запуск с Bypass или включите локальные скрипты для вашей учётной записи.", "If you trust the script, allow a single run with Bypass or enable local scripts for your account.");
     public bool HasError => Error.Length > 0;
     public bool HasNotice => Notice.Length > 0;
     public string Notice { get => _notice; private set { if (Set(ref _notice, value)) Raise(nameof(HasNotice)); } }
     public string Elapsed => ScriptRunRecord.FormatDuration(_elapsed.Elapsed);
-    public string OutputLocation => Parameters.FirstOrDefault(p => !p.UseDefault && p.Role is ParameterRole.OutputFile or ParameterRole.OutputDirectory)?.Value is { Length: > 0 } value ? value : "Путь результата задаётся параметрами скрипта";
+    public string OutputLocation => Parameters.FirstOrDefault(p => !p.UseDefault && p.Role is ParameterRole.OutputFile or ParameterRole.OutputDirectory)?.Value is { Length: > 0 } value ? value : L("Путь результата задаётся параметрами скрипта", "The output path is set by the script parameters");
     public string Status { get => _status; private set => Set(ref _status, value); }
     public string Error { get => _error; private set { if (Set(ref _error, value)) { Raise(nameof(HasError)); Raise(nameof(StatusColor)); } } }
     public string LogText { get => _log; private set { if (Set(ref _log, value)) Raise(nameof(HasLog)); } }
@@ -155,7 +155,7 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
         IsLoading = true; Error = ""; Notice = "";
         try
         {
-            if (SelectedEngine is null) throw new InvalidOperationException("На компьютере не найден PowerShell.");
+            if (SelectedEngine is null) throw new InvalidOperationException(L("На компьютере не найден PowerShell.", "PowerShell was not found on this computer."));
             var engine = SelectedEngine;
             var definitionTask = _parameters.InspectAsync(ScriptPath, engine, cancellation.Token);
             var policyTask = ReadPolicySafelyAsync(engine, cancellation.Token);
@@ -176,7 +176,7 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
             }
             UpdateFields();
             Raise(nameof(ParameterSets)); Raise(nameof(HasParameterSets)); Raise(nameof(SelectedParameterSet));
-            Status = "Готов к запуску";
+            Status = L("Готов к запуску", "Ready to run");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
@@ -188,8 +188,8 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
                 foreach (var field in _allFields) field.PropertyChanged -= FieldChanged;
                 _allFields.Clear(); _set = ""; UpdateFields();
                 Raise(nameof(ParameterSets)); Raise(nameof(HasParameterSets)); Raise(nameof(SelectedParameterSet));
-                Error = "Не удалось подготовить скрипт к запуску.\n" + ex.Message.Trim();
-                Status = "Запуск недоступен: ошибка подготовки";
+                Error = L("Не удалось подготовить скрипт к запуску.\n", "Could not prepare the script to run.\n") + ex.Message.Trim();
+                Status = L("Запуск недоступен: ошибка подготовки", "Run unavailable: preparation error");
             }
         }
         finally { if (!_disposed && !cancellation.IsCancellationRequested) IsLoading = false; }
@@ -227,7 +227,7 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
         if (!valid)
         {
             if (OptionalParameters.Any(x => x.HasError)) ShowOptionalParameters = true;
-            Error = "Проверьте отмеченные поля перед запуском.";
+            Error = L("Проверьте отмеченные поля перед запуском.", "Check the highlighted fields before running.");
             Raise(nameof(FirstInvalidParameter));
             return null;
         }
@@ -261,8 +261,8 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
             Error = "";
             PolicyBlocked = false;
             Notice = Policy.Effective.Equals("RemoteSigned", StringComparison.OrdinalIgnoreCase)
-                ? $"RemoteSigned включена для текущего пользователя ({SelectedEngine.Name}). Нажмите «Запустить» для повторной попытки."
-                : $"RemoteSigned сохранена для текущего пользователя. Действующая политика: {Policy.Effective}. Для одного доверенного запуска доступен Bypass.";
+                ? L($"RemoteSigned включена для текущего пользователя ({SelectedEngine.Name}). Нажмите «Запустить» для повторной попытки.", $"RemoteSigned is enabled for the current user ({SelectedEngine.Name}). Click “Run” to try again.")
+                : L($"RemoteSigned сохранена для текущего пользователя. Действующая политика: {Policy.Effective}. Для одного доверенного запуска доступен Bypass.", $"RemoteSigned is saved for the current user. Effective policy: {Policy.Effective}. Bypass is available for a single trusted run.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
         {
@@ -270,22 +270,22 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
             if (Policy is { IsManaged: false, CurrentUser: "RemoteSigned" })
             {
                 Error = "";
-                Notice = $"RemoteSigned сохранена. Её перекрывает политика {Policy.Effective}; для одного доверенного запуска доступен Bypass.";
+                Notice = L($"RemoteSigned сохранена. Её перекрывает политика {Policy.Effective}; для одного доверенного запуска доступен Bypass.", $"RemoteSigned is saved, but policy {Policy.Effective} overrides it; Bypass is available for a single trusted run.");
             }
-            else { _logService?.Failure("script.policy", ex); Error = "Не удалось применить настройку PowerShell. Проверьте ограничения учётной записи и групповые политики."; }
+            else { _logService?.Failure("script.policy", ex); Error = L("Не удалось применить настройку PowerShell. Проверьте ограничения учётной записи и групповые политики.", "Could not apply the PowerShell setting. Check your account restrictions and Group Policy."); }
         }
         finally { IsChangingPolicy = false; }
     }
     public async Task RunAsync(bool bypassOnce = false)
     {
         if (!CanRun) return;
-        if (bypassOnce && !CanBypassOnce) { Error = Policy is { IsManaged: true } ? Policy.Details : "Обновите параметры для проверки политики PowerShell."; return; }
+        if (bypassOnce && !CanBypassOnce) { Error = Policy is { IsManaged: true } ? Policy.Details : L("Обновите параметры для проверки политики PowerShell.", "Refresh the parameters to check the PowerShell policy."); return; }
         var request = PrepareRequest();
         if (request is null) return;
         request = request with { BypassOnce = bypassOnce };
         PolicyBlocked = false;
         Result.Reset(WorkingDirectory, request.Language);
-        IsRunning = true; Error = ""; Notice = ""; Status = "Выполняется…"; _console.Clear(); LogText = ""; LogPath = "";
+        IsRunning = true; Error = ""; Notice = ""; Status = L("Выполняется…", "Running…"); _console.Clear(); LogText = ""; LogPath = "";
         while (_output.TryDequeue(out _)) { }
         _droppedOutput = 0;
         _runCancellation = new CancellationTokenSource();
@@ -293,17 +293,17 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
         var outcome = RunOutcome.Failed;
         int? exitCode = null;
         _output.Enqueue(new ScriptOutput("▶ " + ScriptName + " · " + SelectedEngine!.Name) { Kind = ScriptOutputKind.Diagnostic });
-        if (bypassOnce) _output.Enqueue(new ScriptOutput("Режим: Bypass только для этого процесса. Следующий запуск использует обычную политику.") { Kind = ScriptOutputKind.Diagnostic });
+        if (bypassOnce) _output.Enqueue(new ScriptOutput(L("Режим: Bypass только для этого процесса. Следующий запуск использует обычную политику.", "Mode: Bypass for this process only. The next run uses the regular policy.")) { Kind = ScriptOutputKind.Diagnostic });
         try
         {
             if (RememberParameters)
             {
                 try { await SaveProfileAsync(); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice = "Не удалось запомнить параметры. Запуск продолжается с введёнными значениями."; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice = L("Не удалось запомнить параметры. Запуск продолжается с введёнными значениями.", "Could not remember the parameters. The run continues with the entered values."); }
             }
             var result = await _execution.RunAsync(request, new QueueProgress(_output, () => Interlocked.Increment(ref _droppedOutput)), _runCancellation.Token);
             LogPath = result.LogPath;
-            Error = result.TimedOut ? "Превышено время выполнения (10 минут). Дочерний процесс остановлен; уже выполненные действия сохраняются." : "";
+            Error = result.TimedOut ? L("Превышено время выполнения (10 минут). Дочерний процесс остановлен; уже выполненные действия сохраняются.", "Run time exceeded (10 minutes). The child process was stopped; actions already performed are kept.") : "";
             PolicyBlocked = result.ExecutionPolicyBlocked;
             if (PolicyBlocked)
             {
@@ -311,29 +311,29 @@ public sealed class ScriptRunViewModel : ObservableObject, IDisposable
             }
             outcome = result.Cancelled ? RunOutcome.Stopped : result.ExitCode == 0 ? RunOutcome.Success : RunOutcome.Failed;
             exitCode = result.ExitCode;
-            Status = result.TimedOut ? "Превышено время выполнения" : result.Cancelled ? "Остановлен" : result.ExitCode == 0 ? "Выполнен успешно" : "Не удалось завершить задачу";
-            _output.Enqueue(new ScriptOutput("\n" + Status + " · код " + result.ExitCode + " · " + ScriptRunRecord.FormatDuration(result.Duration)) { Kind = ScriptOutputKind.Diagnostic });
+            Status = result.TimedOut ? L("Превышено время выполнения", "Run time exceeded") : result.Cancelled ? L("Остановлен", "Stopped") : result.ExitCode == 0 ? L("Выполнен успешно", "Completed successfully") : L("Не удалось завершить задачу", "Could not complete the task");
+            _output.Enqueue(new ScriptOutput("\n" + Status + L(" · код ", " · code ") + result.ExitCode + " · " + ScriptRunRecord.FormatDuration(result.Duration)) { Kind = ScriptOutputKind.Diagnostic });
         }
-        catch (OperationCanceledException) { Status = "Остановлен"; outcome = RunOutcome.Stopped; }
+        catch (OperationCanceledException) { Status = L("Остановлен", "Stopped"); outcome = RunOutcome.Stopped; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        { _logService?.Failure("script.run", ex); Error = "Не удалось запустить скрипт.\n" + ex.Message.Trim(); Status = "Не удалось выполнить"; _output.Enqueue(new ScriptOutput(ex.Message, true)); }
+        { _logService?.Failure("script.run", ex); Error = L("Не удалось запустить скрипт.\n", "Could not start the script.\n") + ex.Message.Trim(); Status = L("Не удалось выполнить", "Could not run"); _output.Enqueue(new ScriptOutput(ex.Message, true)); }
         finally
         {
             _elapsed.Stop(); _timer.Stop(); DrainOutput(drainAll: true);
             if (outcome == RunOutcome.Failed && !HasError)
-                Error = PolicyBlocked ? "Запуск заблокирован политикой PowerShell.\n" + (Policy?.Details ?? "Откройте раздел «Движок и разрешения».")
-                    : Result.Errors.FirstOrDefault()?.Text ?? $"Скрипт завершился с ошибкой (код {exitCode}). Подробности доступны в диагностике запуска.";
+                Error = PolicyBlocked ? L("Запуск заблокирован политикой PowerShell.\n", "The run was blocked by the PowerShell policy.\n") + (Policy?.Details ?? L("Откройте раздел «Движок и разрешения».", "Open the “Engine and permissions” section."))
+                    : Result.Errors.FirstOrDefault()?.Text ?? L($"Скрипт завершился с ошибкой (код {exitCode}). Подробности доступны в диагностике запуска.", $"The script finished with an error (code {exitCode}). Details are available in the run diagnostics.");
             Result.Complete(outcome, Error);
-            if (outcome == RunOutcome.Success && Result.HasWarnings) Status = "Выполнено с замечаниями";
+            if (outcome == RunOutcome.Success && Result.HasWarnings) Status = L("Выполнено с замечаниями", "Completed with warnings");
             var record = new ScriptRunRecord(_entry.Id, DateTimeOffset.UtcNow, _elapsed.Elapsed, outcome, exitCode) { UsedBypass = bypassOnce };
             LastRun = record;
             try { await _history.RecordAsync(record); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice = "Результат готов. Не удалось сохранить историю запусков."; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notice = L("Результат готов. Не удалось сохранить историю запусков.", "The result is ready. Could not save the run history."); }
             _runCancellation.Dispose(); _runCancellation = null;
             IsRunning = false; Raise(nameof(Elapsed));
         }
     }
-    public void Stop() { if (IsRunning) { Status = "Останавливаем…"; _runCancellation?.Cancel(); } }
+    public void Stop() { if (IsRunning) { Status = L("Останавливаем…", "Stopping…"); _runCancellation?.Cancel(); } }
     public void ShowMessage(string message) => Error = message;
     public void ShowNotice(string message) { Error = ""; Notice = message; }
     private void DrainOutput(bool drainAll = false)

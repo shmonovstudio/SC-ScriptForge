@@ -10,9 +10,9 @@ public interface IPrivilegeService
 }
 public static class Operations
 {
-    public static readonly OperationDescriptor Inventory = new("inventory.read", PermissionRequirement.CurrentUser, "Получить доступные характеристики компьютера");
-    public static readonly OperationDescriptor Scripts = new("script.run", PermissionRequirement.CurrentUser, "Запустить выбранный скрипт с правами пользователя");
-    public static readonly OperationDescriptor External = new("external.connect", PermissionRequirement.ExternalAuthorization, "Обратиться к корпоративному ресурсу из пользовательского скрипта");
+    public static OperationDescriptor Inventory => new("inventory.read", PermissionRequirement.CurrentUser, L("Получить доступные характеристики компьютера", "Read available computer specifications"));
+    public static OperationDescriptor Scripts => new("script.run", PermissionRequirement.CurrentUser, L("Запустить выбранный скрипт с правами пользователя", "Run the selected script with user rights"));
+    public static OperationDescriptor External => new("external.connect", PermissionRequirement.ExternalAuthorization, L("Обратиться к корпоративному ресурсу из пользовательского скрипта", "Access a corporate resource from a user script"));
 }
 // No confirmed administrative action exists in 0.9. An empty allowlist is deliberate.
 // A future helper must share a finite operation enum, validate typed parameters independently,
@@ -28,6 +28,6 @@ public sealed class PrivilegedOperationBroker : IPrivilegedOperationBroker
     public Task<PermissionCheckResult> ExecuteAsync(PrivilegedRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new PermissionCheckResult(false, PermissionRequirement.Elevation, "Нет разрешённой административной операции.", "Helper добавляется вместе с конкретным проверенным действием."));
+        return Task.FromResult(new PermissionCheckResult(false, PermissionRequirement.Elevation, L("Нет разрешённой административной операции.", "No administrative operation is allowed."), L("Helper добавляется вместе с конкретным проверенным действием.", "A helper is added together with a specific verified action.")));
     }
 }

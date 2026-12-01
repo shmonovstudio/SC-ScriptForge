@@ -19,7 +19,7 @@
     <Button x:Name="TitleSearch" Grid.Column="1" Classes="titleSearch" WindowDecorationProperties.ElementRole="User" AutomationProperties.Name="Найти скрипт" ToolTip.Tip="Поиск по библиотеке (Ctrl+K)">
      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
       <icons:LucideIcon Kind="Search" Size="14" Classes="glyph" VerticalAlignment="Center"/>
-      <TextBlock Grid.Column="1" Text="Найти скрипт или задачу…" Classes="muted" FontSize="12" VerticalAlignment="Center"/>
+      <TextBlock x:Name="TitleSearchHint" Grid.Column="1" Text="Найти скрипт или задачу…" Classes="muted" FontSize="12" VerticalAlignment="Center"/>
       <Border Grid.Column="2" Classes="keyHint"><TextBlock Text="Ctrl K" FontSize="10" Classes="muted"/></Border>
      </Grid>
     </Button>
@@ -40,18 +40,18 @@
   <Border Grid.Row="1" Background="{DynamicResource ScSidebar}" BorderBrush="{DynamicResource ScLine}" BorderThickness="0,0,1,0">
    <Grid RowDefinitions="*,Auto,Auto,Auto" Margin="12,22,12,20">
     <ScrollViewer><StackPanel Spacing="6">
-     <TextBlock Text="РАБОЧАЯ ОБЛАСТЬ" Classes="navLabel" Margin="12,4,0,14"/>
+     <TextBlock x:Name="NavWorkspaceLabel" Text="РАБОЧАЯ ОБЛАСТЬ" Classes="navLabel" Margin="12,4,0,14"/>
      <StackPanel x:Name="Navigation" Spacing="5"/>
      <Border Height="1" Background="{DynamicResource ScLine}" Margin="10,20,10,18"/>
-     <TextBlock Text="ИНСТРУМЕНТЫ" Classes="navLabel" Margin="12,0,0,14"/>
+     <TextBlock x:Name="NavToolsLabel" Text="ИНСТРУМЕНТЫ" Classes="navLabel" Margin="12,0,0,14"/>
      <StackPanel x:Name="ToolsNavigation" Spacing="5"/>
     </StackPanel></ScrollViewer>
     <Border Grid.Row="1" Background="{DynamicResource ScQuiet}" CornerRadius="11" Padding="14" Margin="10,18,2,26">
      <StackPanel Spacing="7">
       <icons:LucideIcon Kind="Download" Size="18" Foreground="{DynamicResource ScAccentText}" HorizontalAlignment="Left" Margin="0,0,0,5"/>
-      <TextBlock Text="Новые инструменты" FontSize="12" FontWeight="SemiBold"/>
-      <TextBlock Text="Ваша библиотека скриптов всегда под рукой." Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="17"/>
-      <Button x:Name="SidebarRefresh" Classes="link" Padding="0,4" HorizontalAlignment="Left"><TextBlock Text="Обновить библиотеку →" FontSize="10.5" Foreground="{DynamicResource ScAccentText}"/></Button>
+      <TextBlock x:Name="SidebarPromoTitle" Text="Новые инструменты" FontSize="12" FontWeight="SemiBold"/>
+      <TextBlock x:Name="SidebarPromoText" Text="Ваша библиотека скриптов всегда под рукой." Classes="muted" FontSize="11" TextWrapping="Wrap" LineHeight="17"/>
+      <Button x:Name="SidebarRefresh" Classes="link" Padding="0,4" HorizontalAlignment="Left"><TextBlock x:Name="SidebarRefreshText" Text="Обновить библиотеку →" FontSize="10.5" Foreground="{DynamicResource ScAccentText}"/></Button>
      </StackPanel>
     </Border>
     <StackPanel x:Name="UtilityNavigation" Grid.Row="2" Spacing="4"/>

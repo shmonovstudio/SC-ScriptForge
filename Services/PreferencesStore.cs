@@ -12,7 +12,8 @@ public sealed class AppPreferences
     public double Height { get; set; } = 990;
     public bool Maximized { get; set; }
     public string Theme { get; set; } = "Light";
-    public string LibraryLanguage { get; set; } = "ru";
+    /// <summary>Interface language ("ru" or "en"). Null until the first start, which picks it from the Windows display language.</summary>
+    public string? LibraryLanguage { get; set; }
     public int DesignVersion { get; set; }
 }
 

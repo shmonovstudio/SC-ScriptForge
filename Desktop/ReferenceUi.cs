@@ -42,7 +42,8 @@ internal static class ReferenceUi
         "Network" => LibraryLocalization.Text("Сеть", "Network"), "Files" => LibraryLocalization.Text("Файлы и папки", "Files and folders"),
         "Security" => LibraryLocalization.Text("Безопасность", "Security"), "Servers" => LibraryLocalization.Text("Серверы", "Servers"),
         "Certificates" => LibraryLocalization.Text("Сертификаты", "Certificates"), "Disks" => LibraryLocalization.Text("Диски", "Disks"),
-        "Services" => LibraryLocalization.Text("Службы", "Services"), "Other" => LibraryLocalization.Text("Другое", "Other"), _ => category
+        "Services" => LibraryLocalization.Text("Службы", "Services"), "Other" => LibraryLocalization.Text("Другое", "Other"),
+        "Все категории" => LibraryLocalization.Text("Все категории", "All categories"), _ => category
     };
     public static string CategoryIcon(string category) => category.ToLowerInvariant() switch
     { "windows" or "система" => "computer", "active directory" => "users", "certificates" or "сертификаты" => "key", "network" or "сеть" => "globe", "files" => "folder", "servers" => "computer", "security" or "безопасность" => "shield", "disks" or "диски" => "disk", "services" or "службы" => "settings", _ => "document" };

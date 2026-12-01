@@ -15,7 +15,7 @@ public sealed class CommandPaletteViewModel(IReadOnlyList<PaletteAction> actions
             var tokens = Query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var result = actions.Where(action => tokens.All(token => (action.Title + " " + action.Description).Contains(token, StringComparison.CurrentCultureIgnoreCase))).Take(10).ToList();
             var query = Query.Trim();
-            if (query.Length > 0) result.Add(new PaletteAction($"Искать «{query}» в библиотеке", "По названию, тегам и содержимому скриптов", "Search", () => searchLibrary(query), "Enter"));
+            if (query.Length > 0) result.Add(new PaletteAction(L($"Искать «{query}» в библиотеке", $"Search the library for “{query}”"), L("По названию, тегам и содержимому скриптов", "By name, tags and script contents"), "Search", () => searchLibrary(query), "Enter"));
             return result;
         }
     }

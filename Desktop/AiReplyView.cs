@@ -21,8 +21,8 @@ public sealed class AiReplyView : UserControl
         var user = new Border { Child = userText, Padding = new(17,12), CornerRadius = new(16,16,4,16), MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(54,0,0,10), Classes = { "aiUserBubble" } };
         var context = Ui.Text(turn.Context,"muted",10); context.TextTrimming = TextTrimming.CharacterEllipsis; context.TextWrapping = TextWrapping.NoWrap;
         var userGroup = Ui.Stack(user,context); userGroup.Spacing = 0; context.HorizontalAlignment = HorizontalAlignment.Right;
-        var copy = Ui.Button("Копировать ответ",async () => { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) { await clipboard.SetTextAsync(turn.Answer); ToolTip.SetTip(copyButton!,"Скопировано"); } },"ghost");
-        copyButton = copy; copy.Content = Ui.Icon("copy",15); copy.Classes.Add("iconAction"); ToolTip.SetTip(copy,"Копировать ответ");
+        var copy = Ui.Button(L("Копировать ответ", "Copy answer"),async () => { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) { await clipboard.SetTextAsync(turn.Answer); ToolTip.SetTip(copyButton!,L("Скопировано", "Copied")); } },"ghost");
+        copyButton = copy; copy.Content = Ui.Icon("copy",15); copy.Classes.Add("iconAction"); ToolTip.SetTip(copy,L("Копировать ответ", "Copy answer"));
         var heading = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 10 };
         var badge = Ui.IconBadge("ai",16); badge.Width = badge.Height = 34; badge.CornerRadius = new(11);
         heading.Children.Add(badge);
@@ -38,7 +38,7 @@ public sealed class AiReplyView : UserControl
             if (args.PropertyName is nameof(turn.Answer) or nameof(turn.Finished))
             {
                 if (turn.Finished) response.Content = Format(turn.Answer);
-                else { streaming.Text = string.IsNullOrEmpty(turn.Answer) ? "Собираю ответ…" : turn.Answer; response.Content = streaming; }
+                else { streaming.Text = string.IsNullOrEmpty(turn.Answer) ? L("Собираю ответ…", "Composing the answer…") : turn.Answer; response.Content = streaming; }
                 copy.IsEnabled = turn.Finished && turn.Answer.Length > 0;
             }
             completion.Text = turn.Completion;

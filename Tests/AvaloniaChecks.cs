@@ -61,6 +61,8 @@ internal static partial class Checks
         if (runDesignOnly) { _root = Path.Combine(workspace,"artifacts","run-window-design",nativeOnly ? "native" : "headless"); Directory.CreateDirectory(_root); }
         if (aiDownload) { _root = Path.Combine(workspace,"artifacts","ai-download-validation"); Directory.CreateDirectory(_root); }
         _worker = Path.Combine(workspace, "bin", "Release", "net10.0-windows", "SC.ScriptForge.exe");
+        // A first start picks the interface language from Windows; the checks expect the Russian default on any CI image.
+        System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
         var builder = AppBuilder.Configure<App>();
         if (nativeOnly) builder.UsePlatformDetect(); else builder.UseHeadless(new() { UseHeadlessDrawing = false }).UseSkia();
         builder.SetupWithoutStarting();

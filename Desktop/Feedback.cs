@@ -67,6 +67,7 @@ public static class Feedback
 
     public static string Plural(int count, string one, string few, string many)
     {
+        if (IsEnglish) return count + " " + (Math.Abs(count) == 1 ? one : many);
         var n = Math.Abs(count) % 100; var last = n % 10;
         return count + " " + (n is > 10 and < 20 ? many : last == 1 ? one : last is >= 2 and <= 4 ? few : many);
     }

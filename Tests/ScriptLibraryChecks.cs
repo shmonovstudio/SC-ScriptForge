@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,7 +22,18 @@ internal static partial class Checks
             var repository = new ScriptRepository(root);
             repository.InstallBundledScripts();
             var entries = repository.LoadAll();
-            var builtins = entries.Where(e => e.Translations.ContainsKey("en")).ToArray();
+            // Earlier samples carry English cards too, but are not part of the 18 priority tools with a Language parameter.
+            string[] samples = ["AD-DisplayName-Audit.ps1", "Local-Certificates.ps1", "System-Info.ps1", "System-Inventory.ps1"];
+            var builtins = entries.Where(e => e.Translations.ContainsKey("en") && !samples.Contains(e.FileName)).ToArray();
+            Check(entries.All(e => e.Translations.TryGetValue("en", out var en) && !string.IsNullOrWhiteSpace(en.Name) && !string.IsNullOrWhiteSpace(en.Description)), "every bundled script has an English card");
+            var upgraded = Fixture("bundled-upgrade"); var older = new ScriptRepository(upgraded); older.InstallBundledScripts();
+            var infoMeta = Directory.GetFiles(older.ScriptsRoot, "System-Info.ps1.meta.json", SearchOption.AllDirectories).Single();
+            var oldCard = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(infoMeta))!.AsObject(); oldCard["Translations"] = new System.Text.Json.Nodes.JsonObject(); oldCard["Notes"] = "Мои заметки";
+            File.WriteAllText(infoMeta, oldCard.ToJsonString()); new ScriptRepository(upgraded).InstallBundledScripts();
+            var refreshed = new ScriptRepository(upgraded).LoadAll().Single(e => e.FileName == "System-Info.ps1");
+            LibraryLocalization.Language = "en";
+            Check(refreshed.Translations.ContainsKey("en") && refreshed.DisplayName == "System summary" && refreshed.DisplayNotes == "Мои заметки", "an upgrade adds English cards to installed bundled scripts and keeps edited fields");
+            LibraryLocalization.Language = "ru";
             Check(entries.Count == 22 && builtins.Length == 18 && entries.Select(e => e.Id).Distinct().Count() == 22, "all 18 priority tools are installed with stable metadata");
             Check(builtins.All(e => e.Status == "Ready" && e.Translations["ru"].Name == e.Name && !string.IsNullOrWhiteSpace(e.Translations["en"].Notes)), "every priority tool has complete RU/EN cards and requirements");
             var resources = typeof(ScriptRepository).Assembly.GetManifestResourceNames().Where(n => n.StartsWith("SC.ScriptForge.Library/", StringComparison.Ordinal)).ToArray();
@@ -119,9 +131,21 @@ internal static partial class Checks
                 var english = window.Library.Entries.First(e => e.FileName == "AD-Name-Quality.ps1"); window.Library.Select(english.Id);
                 Check(Named<ContentControl>(window, "ScriptDetails").GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Check employee names in AD"), "settings picker switches visible library cards to English");
                 SaveFrame(window, "priority-library-en");
+                static IEnumerable<string> Captions(Visual root) => root.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").Where(t => t.Length > 0);
+                Check(Captions(Named<Button>(window, "Nav_library")).Contains("Script catalog") && Captions(window).Contains("WORKSPACE"), "settings picker switches navigation to English without a restart");
+                var leaks = new List<string>();
+                foreach (var section in new[] { "home", "library", "favorites", "history", "myscripts", "automation", "ai", "trash", "settings" })
+                {
+                    window.Navigate(section); await Task.Delay(450);
+                    leaks.AddRange(Captions(window).Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, "[А-Яа-яЁё]") && t != "Язык интерфейса / Language").Select(t => section + ": " + t));
+                }
+                Check(leaks.Count == 0, "English interface shows no Russian captions" + (leaks.Count > 0 ? ": " + string.Join(" | ", leaks.Distinct().Take(30)) : ""));
+                Check(AiTaskDefinition.All.All(t => !System.Text.RegularExpressions.Regex.IsMatch(t.Name + t.Instruction, "[А-Яа-яЁё]")), "English AI tasks and prompts contain no Russian text");
+                SaveFrame(window, "interface-en");
                 window.Navigate("settings"); await Task.Delay(450); Named<ComboBox>(window, "SettingsLibraryLanguage").SelectedIndex = 0;
                 await Task.Delay(300); window.Navigate("library"); await window.Library.PendingSearch; await Task.Delay(450); window.Library.Select(english.Id);
                 Check(Named<ContentControl>(window, "ScriptDetails").GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Проверка ФИО сотрудников в AD"), "settings picker switches visible library cards back to Russian");
+                Check(Named<Button>(window, "Nav_library").GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Каталог скриптов"), "settings picker switches navigation back to Russian");
                 SaveFrame(window, "priority-library-ru");
             }
             finally { window.Close(); }
