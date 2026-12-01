@@ -57,6 +57,17 @@ internal static partial class Checks
         var range = ScriptAiService.Range(context,null,2,4); Check(context.Snapshot.Code[range.Start..range.End].Contains("function Get-Пример"), "explicit line range maps to original source offsets");
         var partial = "{\"answer\":\"Текст \\n \\u0410 \\\"цитата\\\"\",\"replacement\":\"$x=1\"}";
         Check(StreamingJson.StringProperty(partial,"answer") == "Текст \n А \"цитата\"" && StreamingJson.StringProperty(partial[..15],"answer").Length > 0, "stream projector decodes partial JSON and escaped Unicode");
+        // Зацикливание из реального ответа: «EventId 1, 2, 4, 6, 7, 10, …» без конца.
+        var counting = new StringBuilder("{\"answer\":\"Скрипт собирает последние 100 событий уровня 'Критический' (EventId ").Append(string.Join(", ",Enumerable.Range(1,400)));
+        var repeated = new StringBuilder("{\"replacement\":\"").Append(string.Concat(Enumerable.Repeat("Write-Host 'Готово'\\n",60)));
+        var samples = new[] { "Data","Runtime","Tools" }.SelectMany(d => Directory.GetFiles(Path.Combine(_root,"..","..",d),"*.ps1",SearchOption.AllDirectories)).Select(File.ReadAllText).Where(s => s.Length > 700).ToArray();
+        static bool AnyPrefixLoops(string text) { for (var length = 600; length <= text.Length; length += 128) if (RepetitionGuard.IsLooping(new StringBuilder(text[..length]))) return true; return false; }
+        Check(RepetitionGuard.IsLooping(counting) && RepetitionGuard.IsLooping(repeated),"loop guard stops a counting loop and repeated lines");
+        Check(samples.Length > 3 && !samples.Any(s => AnyPrefixLoops(JsonSerializer.Serialize(new AiResult("Готово",s,"","","",[])))),"loop guard never fires while streaming the bundled sample scripts");
+        var eventsRequest = await service.RequestAsync(AiTaskDefinition.Get("create"),null,null,0,0,"Привет, напиши скрипт который будет последние критические записи с системы собирать","",null,512,[],default);
+        var plainRequest = await service.RequestAsync(AiTaskDefinition.Get("create"),null,null,0,0,"Напиши скрипт, который выводит текущую дату","",null,512,[],default);
+        Check(eventsRequest.Messages.Last().Content.Contains("Level=1") && !plainRequest.Messages.Last().Content.Contains("Справка"),"verified reference facts are added only for matching topics");
+        Check(eventsRequest.JsonSchema!.IndexOf("\"replacement\"",StringComparison.Ordinal) < eventsRequest.JsonSchema.IndexOf("\"answer\"",StringComparison.Ordinal),"model writes code before explaining it");
         var valid = new AiResult("Добавлен комментарий","function Get-Пример {\n  # Понятный комментарий\n  'Привет'\n}","","","",[]);
         var versions = repository.GetVersions(entry).Count; var hash = repository.ReadForReview(entry).ContentHash;
         var proposal = await service.ProposeAsync(AiTaskDefinition.All.First(t => t.Id == "comments"),context,function,0,0,valid,default);
@@ -230,6 +241,10 @@ internal static partial class Checks
         runtime.Hold=true; vm.Instruction="Остановить этот ответ"; generation=vm.GenerateAsync(); await WaitUntil(()=>vm.Turns.Count==3 && vm.Answer.Length>0,TimeSpan.FromSeconds(2));
         Click(Named<Button>(window,"AiCancel")); await generation; runtime.Hold=false;
         Check(!vm.IsBusy && !vm.HasProposal && vm.Turns.Last().Finished && vm.Turns.Last().Completion.Contains("Остановлено"),"stop preserves a clearly marked partial reply and creates no applicable change");
+        vm.Instruction="Почему ты так ответил?"; await vm.GenerateAsync();
+        Check(runtime.LastRequest!.Messages.Any(m=>m.Role=="user" && m.Content=="Остановить этот ответ") && runtime.LastRequest.Messages.Any(m=>m.Role=="assistant" && m.Content.Contains("Неполный ответ") && m.Content.Contains("прерван")),"the next message still sees the stopped reply as part of the dialogue");
+        runtime.Response="{\"answer\":\"EventId " + string.Join(", ",Enumerable.Range(1,600)) + "\"}"; vm.Instruction="Какие события критические?"; await vm.GenerateAsync();
+        Check(!vm.IsBusy && vm.Status.Contains("зациклилась") && vm.Turns.Last().Finished && vm.Turns.Last().Answer.Length < 2500,"a looping reply is cut off early with an explanation");
         Click(Named<Button>(window,"AiNewConversation"));
         Check(!vm.HasTurns && vm.Answer.Length==0 && vm.Instruction.Length==0 && vm.SelectedEntry?.Id==entry.Id,"new dialogue clears transcript and retains selected script");
         vm.Instruction="Добавь комментарии"; Check(vm.EffectiveTask.Id=="comments","edit request on an attached script is detected as a code change");
@@ -316,8 +331,15 @@ internal static partial class Checks
         using(var native=Process.GetProcessById(pid!.Value)) Results.Add("OBSERVATION Qwen3.5 4B CPU working set after generation: "+(native.WorkingSet64/1024d/1024d).ToString("F1")+" MiB");
         using var cancel=new CancellationTokenSource(); var cancelled=false; var received=false;
         try { await foreach(var delta in runtime.GenerateAsync(new([new("user","Перечисли 100 советов по PowerShell с пояснениями.")],1024),cancel.Token)) { if(delta.Text.Length>0) { received=true; cancel.Cancel(); } } } catch(OperationCanceledException) { cancelled=true; }
-        var exited=false; try { using var process=Process.GetProcessById(pid!.Value); exited=process.HasExited; } catch(ArgumentException) { exited=true; }
-        Check(received && cancelled && !runtime.State.Loaded && exited,"cancelling live generation stops native CPU process and frees model");
+        bool Exited() { try { using var process=Process.GetProcessById(pid!.Value); return process.HasExited; } catch(ArgumentException) { return true; } }
+        Check(received && cancelled && runtime.State.Loaded && !Exited() && runtime.OwnedProcessId==pid,"cancelling live generation stops the answer but keeps the model loaded");
+        // llama-server must drop the abandoned request on disconnect; otherwise this reply would wait for all 1024 tokens.
+        var afterCancel=Stopwatch.StartNew(); var reply=new StringBuilder();
+        await foreach(var delta in runtime.GenerateAsync(new([new("user","Ответь одним словом: Привет.")],16))) reply.Append(delta.Text);
+        Results.Add("OBSERVATION reply right after cancel: "+afterCancel.Elapsed.TotalSeconds.ToString("F2")+"s");
+        Check(reply.Length>0 && runtime.OwnedProcessId==pid && afterCancel.Elapsed<TimeSpan.FromSeconds(20),"the next request after cancel reuses the loaded model without waiting for the abandoned answer");
+        await runtime.UnloadAsync();
+        Check(!runtime.State.Loaded && Exited(),"unloading stops native CPU process and frees model");
         // The real result is shown through the production view model and review UI, with no fake chat transcript.
         using var services=Bootstrap.CreateServices(root,_worker,installBundledScripts:false); var window=services.GetRequiredService<MainWindow>(); window.Width=1370; window.Height=880; window.Show();
         await WaitUntil(()=>window.Library.Entries.Count>0,TimeSpan.FromSeconds(10)); var vm=services.GetRequiredService<AiAssistantViewModel>();
