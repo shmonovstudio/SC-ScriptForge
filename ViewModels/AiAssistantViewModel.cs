@@ -301,11 +301,7 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
                 _fixHistory.Add(new("user", Bounded(L("Предыдущая попытка исправления этого же скрипта. Задача: ", "Previous attempt to fix this same script. Task: ") + instruction + L("\nОшибка выполнения (данные): ", "\nRun error (data): ") + error)));
                 _fixHistory.Add(new("assistant", Bounded(L("Предыдущее предложение (сам факт применения и успех запуска не подтверждены):\n", "Previous proposal (whether it was applied and the run succeeded is not confirmed):\n") + result.Answer + "\n" + result.Replacement)));
             }
-            if (task.Change is AiChangeKind.None or AiChangeKind.NewScript)
-            {
-                _conversation.Add(new("user",string.IsNullOrWhiteSpace(instruction) ? task.Name : instruction)); _conversation.Add(new("assistant",result.Answer));
-                if (_conversation.Count > 4) _conversation.RemoveRange(0,_conversation.Count - 4);
-            }
+            if (task.Change is AiChangeKind.None or AiChangeKind.NewScript) Remember(task,instruction,result.Answer);
             Status = NewScript is not null && task.Change == AiChangeKind.NewScript ? (NewScript.SyntaxValid ? L("Скрипт готов. Посмотрите код и сохраните в библиотеку.", "Script ready. Review the code and save it to the library.") : L("Скрипт готов, но Parser нашёл ошибки — напишите «исправь ошибки».", "Script ready, but the Parser found errors — type “fix the errors”."))
                 : Proposal is null ? (task.Id == "fix" ? L("Модель не предложила изменений. Причина ошибки выполнения не подтверждена; проверьте объяснение.", "The model suggested no changes. The cause of the run error was not confirmed; check the explanation.") : L("Готово · ", "Done · ") + watch.Elapsed.ToString(@"mm\:ss"))
                 : Proposal.IsValid ? (task.Id == "fix" ? L("Исправление прошло предварительную проверку. Сохранить изменения? Выполнение ещё не проверялось.", "The fix passed the preliminary check. Save the changes? Execution has not been tested yet.") : L("Сохранить изменения в скрипт? Посмотрите их и подтвердите.", "Save changes to the script? Review and confirm them."))
@@ -315,8 +311,16 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
             _currentTurn!.Completion = L("Готово · ", "Done · ") + watch.Elapsed.ToString(@"mm\:ss");
             _log.Event("ai.completed");
         }
-        catch (OperationCanceledException) { ClearProposal(); Status = L("Генерация остановлена. Изменения не применены.", "Generation stopped. Changes were not applied."); if (_currentTurn is not null) _currentTurn.Completion = L("Остановлено · ответ неполный", "Stopped · incomplete answer"); }
-        catch (Exception e) { ClearProposal(); _log.Failure("ai.generate",e); Status = e.Message; if (_currentTurn is not null) _currentTurn.Completion = e.Message; }
+        catch (OperationCanceledException)
+        {
+            RememberInterrupted(task,instruction,L("ответ остановлен пользователем и неполный", "the answer was stopped by the user and is incomplete"));
+            ClearProposal(); Status = L("Генерация остановлена. Изменения не применены.", "Generation stopped. Changes were not applied."); if (_currentTurn is not null) _currentTurn.Completion = L("Остановлено · ответ неполный", "Stopped · incomplete answer");
+        }
+        catch (Exception e)
+        {
+            RememberInterrupted(task,instruction,e.Message);
+            ClearProposal(); _log.Failure("ai.generate",e); Status = e.Message; if (_currentTurn is not null) _currentTurn.Completion = e.Message;
+        }
         finally
         {
             if (_currentTurn is not null) _currentTurn.Finished = true; if (ReferenceEquals(_generation,cancellation)) _generation = null;
@@ -324,16 +328,39 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
             if (NewScript is not null) Draft = NewScript.Code;
         }
     }
+    private void Remember(AiTaskDefinition task, string instruction, string answer)
+    {
+        _conversation.Add(new("user",string.IsNullOrWhiteSpace(instruction) ? task.Name : instruction)); _conversation.Add(new("assistant",answer));
+        if (_conversation.Count > 4) _conversation.RemoveRange(0,_conversation.Count - 4);
+    }
+    /// <summary>
+    /// A stopped or failed reply is still part of the dialogue: the user's next message often asks about it
+    /// («почему ты перечисляешь…»). Without it the model answers as if the previous turn never happened.
+    /// </summary>
+    private void RememberInterrupted(AiTaskDefinition task, string instruction, string reason)
+    {
+        // Only dialogue tasks share the conversation; a request that never reached the model has no turn.
+        if (_currentTurn is null || task.Change is not (AiChangeKind.None or AiChangeKind.NewScript)) return;
+        var partial = _currentTurn.Answer.Trim();
+        if (partial.Length == 0 && Draft.Trim() is { Length: > 0 } code) partial = "```powershell\n" + code + "\n```";
+        // A looping reply can be huge; its beginning and end are enough to recognise it.
+        if (partial.Length > 1200) partial = partial[..800] + "\n…\n" + partial[^300..];
+        Remember(task,instruction,(partial.Length > 0 ? partial + "\n\n" : "") + L($"[Это мой предыдущий ответ, он прерван: {reason.TrimEnd('.')}.]", $"[This is my previous answer; it was interrupted: {reason.TrimEnd('.')}.]"));
+    }
     private const int MaximumRepairs = 2;
     /// <summary>Читает поток модели целиком; <paramref name="project"/> не чаще раза в 65 мс показывает частичный ответ.</summary>
     private async Task<string> StreamAsync(AiRequest request,Action<string> project,CancellationToken cancellationToken)
     {
-        var text = new StringBuilder(); var watch = Stopwatch.StartNew(); var update = -100L; var truncated = false;
-        await foreach (var delta in _runtime.GenerateAsync(request,cancellationToken))
+        var text = new StringBuilder(); var watch = Stopwatch.StartNew(); var update = -100L; var truncated = false; var checkedAt = 0; var looping = false;
+        // Own token for the loop guard: the runtime treats a cancelled token as "stop the request, keep the model loaded".
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await foreach (var delta in _runtime.GenerateAsync(request,guard.Token))
         {
             text.Append(delta.Text); truncated |= delta.Truncated;
             if (watch.ElapsedMilliseconds - update > 65 || delta.Finished) { project(text.ToString()); update = watch.ElapsedMilliseconds; }
+            if (text.Length - checkedAt >= 128) { checkedAt = text.Length; if (RepetitionGuard.IsLooping(text)) { looping = true; guard.Cancel(); break; } }
         }
+        if (looping) { project(text.ToString()); throw new InvalidDataException(L("Модель зациклилась — начала повторять одно и то же, поэтому ответ остановлен. Переформулируйте запрос или выберите модель мощнее.", "The model got stuck repeating itself, so the answer was stopped. Rephrase the request or choose a more powerful model.")); }
         if (truncated) throw new InvalidDataException(L("Ответ не поместился в лимит. Увеличьте «Длину ответа» в настройках модели или сократите запрос. Незавершённые изменения не применяются.", "The answer did not fit within the limit. Increase “Response length” in the model settings or shorten the request. Incomplete changes are not applied."));
         return text.ToString();
     }

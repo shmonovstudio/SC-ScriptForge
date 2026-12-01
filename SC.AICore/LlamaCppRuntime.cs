@@ -57,7 +57,9 @@ public sealed class LlamaCppRuntime(AiRuntimeOptions options) : IAiRuntime
             }
             Status(L("Модель готова · локально · ", "Model ready · local · ") + _options.ComputeLabel, true);
         }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { throw new TimeoutException(L("Модель не загрузилась за 3 минуты. Попробуйте модель поменьше или режим «Экономно».", "The model did not load within 3 minutes. Try a smaller model or the “Economy” mode.")); }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { Stop(); throw new TimeoutException(L("Модель не загрузилась за 3 минуты. Попробуйте модель поменьше или режим «Экономно».", "The model did not load within 3 minutes. Try a smaller model or the “Economy” mode.")); }
+        // A half-started process must not pass the "already running" check on the next request.
+        catch { Stop(); throw; }
     }
     public async Task PrepareAsync(CancellationToken cancellationToken = default)
     {
@@ -87,7 +89,10 @@ public sealed class LlamaCppRuntime(AiRuntimeOptions options) : IAiRuntime
             // Длинный запрос уменьшает место для ответа; отказываем только если ответу почти не остаётся места.
             var available = _options.ContextTokens - tokens.RootElement.GetProperty("tokens").GetArrayLength() - 32;
             if (available < Math.Min(512, request.MaximumTokens)) throw new InvalidOperationException(L("Запрос не помещается в память диалога. Прикрепите функцию или диапазон строк, сократите запрос или увеличьте «Память диалога» в настройках модели.", "The request does not fit into the conversation memory. Attach a function or a line range, shorten the request or increase “Conversation memory” in the model settings."));
-            var body = new Dictionary<string, object?> { ["model"] = "sc-local", ["messages"] = messages, ["stream"] = true, ["max_tokens"] = Math.Min(request.MaximumTokens, available), ["temperature"] = .25, ["chat_template_kwargs"] = kwargs, ["reasoning_effort"] = "none", ["cache_prompt"] = false };
+            var body = new Dictionary<string, object?> { ["model"] = "sc-local", ["messages"] = messages, ["stream"] = true, ["max_tokens"] = Math.Min(request.MaximumTokens, available), ["temperature"] = .25,
+                // Narrower than the server defaults (top_p .95, top_k 40, min_p .05): on Qwen3.5 4B new scripts passed the Parser
+                // in 5 of 8 runs versus 3 of 8. A presence penalty against loops broke code instead; RepetitionGuard handles loops.
+                ["top_p"] = .8, ["top_k"] = 20, ["min_p"] = 0, ["chat_template_kwargs"] = kwargs, ["reasoning_effort"] = "none", ["cache_prompt"] = false };
             if (request.JsonSchema is { } schema) body["response_format"] = new { type = "json_object", schema = JsonSerializer.Deserialize<JsonElement>(schema) };
             using var message = new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions") { Content = JsonContent.Create(body) };
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
@@ -110,7 +115,9 @@ public sealed class LlamaCppRuntime(AiRuntimeOptions options) : IAiRuntime
             if (!finish) throw new IOException(L("Поток ИИ прервался. Незавершённое предложение нельзя применить.", "The AI stream was interrupted. An incomplete proposal cannot be applied."));
             completed = true;
         }
-        finally { if (!completed) Stop(); _gate.Release(); }
+        // Stopping by the user only closes the stream: llama-server drops the request on disconnect, and the model
+        // stays in memory. Reloading it (plus Vulkan shader preparation) made every reply after "Stop" seconds slower.
+        finally { if (!completed && !cancellationToken.IsCancellationRequested) Stop(); _gate.Release(); }
     }
     public async Task UnloadAsync(CancellationToken cancellationToken = default) { await _gate.WaitAsync(cancellationToken); try { Stop(); } finally { _gate.Release(); } }
     public void Dispose() { _disposed = true; Stop(); }
