@@ -36,5 +36,5 @@ public sealed record AiHardwareProfile(long MemoryBytes, int LogicalCores)
         var output = Math.Min(level switch { AiPerformanceLevel.Economy => 1024, AiPerformanceLevel.Balanced => 2048, _ => 4096 }, MaxOutput(context));
         return options with { ContextTokens = context, Threads = threads, MaximumOutputTokens = output };
     }
-    public static string FormatBytes(long bytes) => bytes >= 1_000_000_000 ? $"{bytes / 1024d / 1024d / 1024d:0.#} ГБ" : $"{bytes / 1024d / 1024d:0} МБ";
+    public static string FormatBytes(long bytes) => bytes >= 1_000_000_000 ? L($"{bytes / 1024d / 1024d / 1024d:0.#} ГБ", $"{bytes / 1024d / 1024d / 1024d:0.#} GB") : L($"{bytes / 1024d / 1024d:0} МБ", $"{bytes / 1024d / 1024d:0} MB");
 }

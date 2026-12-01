@@ -18,9 +18,9 @@ public sealed class ScriptExecutionService(string dataRoot)
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(request.Timeout);
         if (request.BypassOnce && (await new ExecutionPolicyService().ReadAsync(request.Engine, cancellationToken).ConfigureAwait(false)).IsManaged)
-            throw new InvalidOperationException("Политика PowerShell управляется организацией. Bypass для процесса не отменяет это ограничение.");
+            throw new InvalidOperationException(L("Политика PowerShell управляется организацией. Bypass для процесса не отменяет это ограничение.", "The PowerShell policy is managed by your organization. A process-level Bypass does not lift this restriction."));
         var actualFingerprint = await Task.Run(() => ScriptParameterService.Fingerprint(request.ScriptPath), cancellationToken).ConfigureAwait(false);
-        if (actualFingerprint != request.Fingerprint) throw new InvalidOperationException("Скрипт изменился. Обновите параметры перед запуском.");
+        if (actualFingerprint != request.Fingerprint) throw new InvalidOperationException(L("Скрипт изменился. Обновите параметры перед запуском.", "The script has changed. Refresh the parameters before running."));
         var runDirectory = Path.Combine(dataRoot, "Runs", DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(runDirectory);
         var payloadPath = Path.Combine(runDirectory, "parameters.json");
@@ -47,7 +47,7 @@ public sealed class ScriptExecutionService(string dataRoot)
             info.Environment["SC_SCRIPTFORGE_LANGUAGE"] = LibraryLocalization.Normalize(request.Language);
             var eventPrefix = "SCFORGE:" + Guid.NewGuid().ToString("N") + ":";
             info.Environment["SC_EVENT_PREFIX"] = eventPrefix;
-            process = Process.Start(info) ?? throw new IOException("Не удалось запустить PowerShell.");
+            process = Process.Start(info) ?? throw new IOException(L("Не удалось запустить PowerShell.", "Could not start PowerShell."));
             job = new ExecutionJob(process);
             process.StandardInput.Close();
             await using var log = new StreamWriter(logPath, false, new UTF8Encoding(false));
@@ -65,7 +65,7 @@ public sealed class ScriptExecutionService(string dataRoot)
                         if (loggedCharacters < maximumLogCharacters)
                         {
                             var item = DecodeOutput(line, isError, eventPrefix);
-                            var prefix = isError ? "[ошибка] " : item.Kind == ScriptOutputKind.Warning ? "[предупреждение] " : "";
+                            var prefix = isError ? L("[ошибка] ", "[error] ") : item.Kind == ScriptOutputKind.Warning ? L("[предупреждение] ", "[warning] ") : "";
                             var bounded = item.Text.Length > 16_000 ? item.Text[..16_000] + " …" : item.Text;
                             await log.WriteLineAsync(prefix + bounded).ConfigureAwait(false);
                             loggedCharacters += bounded.Length + prefix.Length;
@@ -74,7 +74,7 @@ public sealed class ScriptExecutionService(string dataRoot)
                         else if (!truncated)
                         {
                             truncated = true;
-                            const string message = "Журнал достиг ограничения объёма; дальнейший вывод пропускается. Скрипт продолжает работу.";
+                            var message = L("Журнал достиг ограничения объёма; дальнейший вывод пропускается. Скрипт продолжает работу.", "The log reached its size limit; further output is skipped. The script keeps running.");
                             await log.WriteLineAsync(message).ConfigureAwait(false); output?.Report(new ScriptOutput(message) { Kind = ScriptOutputKind.Warning });
                         }
                     }
@@ -98,7 +98,7 @@ public sealed class ScriptExecutionService(string dataRoot)
             {
                 ExecutionPolicyBlocked = File.Exists(policyStatusPath), TimedOut = timedOut,
                 Error = timedOut ? OperationError.From(new TimeoutException()) : cancelled ? OperationError.From(new OperationCanceledException())
-                    : process.ExitCode != 0 ? new(ErrorKind.PowerShellRuntime, "PowerShell завершил сценарий с ошибкой.", "Проверьте входные данные и диагностику запуска.") : null
+                    : process.ExitCode != 0 ? new(ErrorKind.PowerShellRuntime, L("PowerShell завершил сценарий с ошибкой.", "PowerShell finished the script with an error."), L("Проверьте входные данные и диагностику запуска.", "Check the input data and the run diagnostics.")) : null
             };
         }
         finally
@@ -121,12 +121,12 @@ public sealed class ScriptExecutionService(string dataRoot)
             for (var i = 0; i < count; i++)
             {
                 var ch = buffer[i];
-                if (ch == '\n') { yield return line.ToString().TrimEnd('\r') + (truncated ? " … [строка сокращена]" : ""); line.Clear(); truncated = false; }
+                if (ch == '\n') { yield return line.ToString().TrimEnd('\r') + (truncated ? L(" … [строка сокращена]", " … [line truncated]") : ""); line.Clear(); truncated = false; }
                 else if (line.Length < 512_000) line.Append(ch);
                 else truncated = true;
             }
         }
-        if (line.Length > 0 || truncated) yield return line.ToString() + (truncated ? " … [строка сокращена]" : "");
+        if (line.Length > 0 || truncated) yield return line.ToString() + (truncated ? L(" … [строка сокращена]", " … [line truncated]") : "");
     }
 
     private static ScriptOutput DecodeOutput(string line, bool isError, string prefix)

@@ -23,6 +23,7 @@ internal static class Program
     private static async Task<int> RunWorker(string category)
     {
         if (!InventoryCategory.Names.ContainsKey(category)) return 64;
+        LibraryLocalization.Language = Environment.GetEnvironmentVariable(LibraryLocalization.EnvironmentVariable) ?? "ru";
         try
         {
             InventoryCategory result;
@@ -45,7 +46,9 @@ public static class Bootstrap
         if (installBundledScripts) repository.InstallBundledScripts();
         var preferences = new PreferencesStore(repository.DataRoot);
         var settings = preferences.Load();
+        settings.LibraryLanguage ??= LibraryLocalization.SystemDefault;
         LibraryLocalization.Language = settings.LibraryLanguage;
+        AiLocalization.Language = settings.LibraryLanguage;
         services.AddSingleton(repository).AddSingleton(preferences).AddSingleton(settings);
         services.AddSingleton(new DiagnosticLog(repository.DataRoot));
         services.AddSingleton<LibrarySearch>().AddSingleton<LibraryViewModel>();

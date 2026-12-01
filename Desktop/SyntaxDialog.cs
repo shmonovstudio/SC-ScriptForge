@@ -18,15 +18,15 @@ public static class SyntaxDialog
 
     public static async Task<SyntaxDialogChoice> ShowAsync(Window owner, string scriptName, SyntaxCheckResult result, bool canEdit = true, bool canAskAi = true)
     {
-        var dialog = Dialogs.Window(result.Success ? "Синтаксис проверен" : "Ошибка синтаксиса", result.Success ? 600 : 860, result.Success ? 330 : 720);
+        var dialog = Dialogs.Window(result.Success ? L("Синтаксис проверен", "Syntax checked") : L("Ошибка синтаксиса", "Syntax error"), result.Success ? 600 : 860, result.Success ? 330 : 720);
         var root = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 18, Margin = new(26, 24, 26, 22) };
 
         var groups = result.Issues.GroupBy(i => i.Line).OrderBy(g => g.Key).ToArray();
-        var title = result.Success ? "Синтаксис в порядке"
-            : result.Issues.Count == 0 ? "Не удалось разобрать скрипт"
-            : "Найдено " + Feedback.Plural(result.Issues.Count, "ошибка", "ошибки", "ошибок") + (groups.Length > 1 ? " в " + Feedback.Plural(groups.Length, "строке", "строках", "строках") : groups.Length == 1 ? " в строке " + groups[0].Key : "");
+        var title = result.Success ? L("Синтаксис в порядке", "Syntax is OK")
+            : result.Issues.Count == 0 ? L("Не удалось разобрать скрипт", "Could not parse the script")
+            : L("Найдено ", "Found ") + Feedback.Plural(result.Issues.Count, L("ошибка", "error"), L("ошибки", "errors"), L("ошибок", "errors")) + (groups.Length > 1 ? L(" в ", " on ") + Feedback.Plural(groups.Length, L("строке", "line"), L("строках", "lines"), L("строках", "lines")) : groups.Length == 1 ? L(" в строке ", " on line ") + groups[0].Key : "");
         var heading = Ui.Text(title, "heading", 22);
-        var eyebrow = Ui.Text("ПРОВЕРКА СИНТАКСИСА", "eyebrow");
+        var eyebrow = Ui.Text(L("ПРОВЕРКА СИНТАКСИСА", "SYNTAX CHECK"), "eyebrow");
         var subtitle = Ui.Text(scriptName + "  ·  " + result.Engine, "muted", 12);
         var header = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 16 };
         header.Children.Add(Feedback.Badge(result.Success ? "ok" : "failed", result.Success ? Tone.Success : Tone.Danger));
@@ -35,14 +35,14 @@ public static class SyntaxDialog
 
         if (result.Success)
         {
-            root.Children.Add(Feedback.Callout(Tone.Success, "shield", Ui.Text("Парсер PowerShell не нашёл ошибок. Скрипт при проверке не запускался — проверялась только структура кода.", "soft")).Also(c => c.VerticalAlignment = VerticalAlignment.Top).Place(1, 0));
+            root.Children.Add(Feedback.Callout(Tone.Success, "shield", Ui.Text(L("Парсер PowerShell не нашёл ошибок. Скрипт при проверке не запускался — проверялась только структура кода.", "The PowerShell parser found no errors. The script was not run during the check — only the code structure was checked."), "soft")).Also(c => c.VerticalAlignment = VerticalAlignment.Top).Place(1, 0));
         }
         else
         {
             var list = Ui.Stack(); list.Spacing = 14;
-            list.Children.Add(Ui.Text("Скрипт не запускался — проверялась только структура кода. Исправьте отмеченные места и повторите проверку.", "muted", 12));
+            list.Children.Add(Ui.Text(L("Скрипт не запускался — проверялась только структура кода. Исправьте отмеченные места и повторите проверку.", "The script was not run — only the code structure was checked. Fix the highlighted places and check again."), "muted", 12));
             if (groups.Length == 0)
-                list.Children.Add(CodeBlock((string.IsNullOrWhiteSpace(result.Raw) ? "PowerShell не вернул подробностей." : result.Raw).Split('\n').Select(t => new SyntaxContextLine(0, t.TrimEnd('\r'))).ToArray(), []));
+                list.Children.Add(CodeBlock((string.IsNullOrWhiteSpace(result.Raw) ? L("PowerShell не вернул подробностей.", "PowerShell returned no details.") : result.Raw).Split('\n').Select(t => new SyntaxContextLine(0, t.TrimEnd('\r'))).ToArray(), []));
             foreach (var group in groups) list.Children.Add(IssueCard(group.Key, group.ToArray()));
             root.Children.Add(Ui.Scroll(list).Place(1, 0));
         }
@@ -51,12 +51,12 @@ public static class SyntaxDialog
         var buttons = Ui.Row(); buttons.HorizontalAlignment = HorizontalAlignment.Right;
         if (!result.Success)
         {
-            var copy = Ui.WithIcon(Ui.Button("Копировать", async () => { if (dialog.Clipboard is { } clipboard) await clipboard.SetTextAsync(scriptName + "\n\n" + result.Message); }, "ghost"), "copy");
+            var copy = Ui.WithIcon(Ui.Button(L("Копировать", "Copy"), async () => { if (dialog.Clipboard is { } clipboard) await clipboard.SetTextAsync(scriptName + "\n\n" + result.Message); }, "ghost"), "copy");
             buttons.Children.Add(copy);
-            if (canAskAi) buttons.Children.Add(Ui.WithIcon(Ui.Action("Исправить с SC AI", () => { choice = SyntaxDialogChoice.AskAi; dialog.Close(); }), "wand"));
-            if (canEdit) buttons.Children.Add(Ui.WithIcon(Ui.Action("Открыть в редакторе", () => { choice = SyntaxDialogChoice.Edit; dialog.Close(); }, "primary"), "edit"));
+            if (canAskAi) buttons.Children.Add(Ui.WithIcon(Ui.Action(L("Исправить с SC AI", "Fix with SC AI"), () => { choice = SyntaxDialogChoice.AskAi; dialog.Close(); }), "wand"));
+            if (canEdit) buttons.Children.Add(Ui.WithIcon(Ui.Action(L("Открыть в редакторе", "Open in editor"), () => { choice = SyntaxDialogChoice.Edit; dialog.Close(); }, "primary"), "edit"));
         }
-        buttons.Children.Add(Ui.Action("Закрыть", () => dialog.Close(), result.Success ? "primary" : null));
+        buttons.Children.Add(Ui.Action(L("Закрыть", "Close"), () => dialog.Close(), result.Success ? "primary" : null));
         root.Children.Add(buttons.Place(2, 0));
         dialog.Content = root;
         await dialog.ShowDialog(owner);
@@ -65,8 +65,8 @@ public static class SyntaxDialog
 
     private static Control IssueCard(int line, IReadOnlyList<SyntaxIssue> issues)
     {
-        var top = Ui.Row(Feedback.Chip("Строка " + line, Tone.Danger, "failed"),
-            Ui.Text(issues.Count == 1 ? "столбец " + issues[0].Column : "столбцы " + string.Join(", ", issues.Select(i => i.Column).Distinct()), "muted", 11));
+        var top = Ui.Row(Feedback.Chip(L("Строка ", "Line ") + line, Tone.Danger, "failed"),
+            Ui.Text(issues.Count == 1 ? L("столбец ", "column ") + issues[0].Column : L("столбцы ", "columns ") + string.Join(", ", issues.Select(i => i.Column).Distinct()), "muted", 11));
         var body = Ui.Stack(top); body.Spacing = 12;
 
         var messages = Ui.Stack(); messages.Spacing = 6;

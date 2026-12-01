@@ -20,7 +20,7 @@ public static class PowerShellHost
     public static string ReadRuntimeScript(string name)
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SC.ScriptForge.Runtime." + name)
-            ?? throw new InvalidOperationException("Встроенный сценарий не найден: " + name);
+            ?? throw new InvalidOperationException(L("Встроенный сценарий не найден: ", "Built-in script not found: ") + name);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }

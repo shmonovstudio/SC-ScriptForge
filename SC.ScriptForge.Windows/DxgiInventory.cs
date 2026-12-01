@@ -22,9 +22,9 @@ internal static class DxgiInventory
                     Marshal.ThrowExceptionForHR(Method<GetDescription>(adapter, 8)(adapter, out var desc));
                     if (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) continue; // Microsoft software rasterizer, not a physical GPU.
                     records.Add(new(desc.Description.Trim(), [
-                        new("model", "Модель (DXGI)", "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Success, Text = desc.Description.Trim() },
-                        new("vram", "Выделенная видеопамять", "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Success, Number = desc.DedicatedVideoMemory.ToUInt64(), Unit = "bytes", Detail = "Выделенная память адаптера. Для интегрированной графики значение может быть 0; общая системная память сюда не включена." },
-                        new("shared", "Доступная общая память", "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Success, Number = desc.SharedSystemMemory.ToUInt64(), Unit = "bytes" }
+                        new("model", L("Модель (DXGI)", "Model (DXGI)"), "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Success, Text = desc.Description.Trim() },
+                        new("vram", L("Выделенная видеопамять", "Dedicated video memory"), "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Success, Number = desc.DedicatedVideoMemory.ToUInt64(), Unit = "bytes", Detail = L("Выделенная память адаптера. Для интегрированной графики значение может быть 0; общая системная память сюда не включена.", "Dedicated adapter memory. For integrated graphics the value may be 0; shared system memory is not included.") },
+                        new("shared", L("Доступная общая память", "Available shared memory"), "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Success, Number = desc.SharedSystemMemory.ToUInt64(), Unit = "bytes" }
                     ]));
                 }
                 finally { if (adapter != IntPtr.Zero) Marshal.Release(adapter); }
@@ -32,7 +32,7 @@ internal static class DxgiInventory
             return records;
         }
         catch (Exception e) when (e is COMException or DllNotFoundException or EntryPointNotFoundException)
-        { return [new("Видеопамять", [new("vram", "Выделенная видеопамять", "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Unavailable, Detail = "DXGI недоступен в текущем сеансе. 32-битное WMI AdapterRAM не используется." }])]; }
+        { return [new(L("Видеопамять", "Video memory"), [new("vram", L("Выделенная видеопамять", "Dedicated video memory"), "DXGI/IDXGIAdapter.GetDesc") { Status = DataStatus.Unavailable, Detail = L("DXGI недоступен в текущем сеансе. 32-битное WMI AdapterRAM не используется.", "DXGI is unavailable in the current session. 32-bit WMI AdapterRAM is not used.") }])]; }
         finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
     }
     private static T Method<T>(IntPtr instance, int slot) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * IntPtr.Size));

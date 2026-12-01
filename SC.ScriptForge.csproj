@@ -46,4 +46,5 @@
   <Target Name="ExcludePublishDebugSymbols" AfterTargets="ComputeFilesToPublish" Condition="'$(Configuration)' == 'Release'">
     <ItemGroup><ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" /></ItemGroup>
   </Target>
+  <ItemGroup><Using Include="SC.ScriptForge.Services.LibraryLocalization" Static="true" /></ItemGroup>
 </Project>
