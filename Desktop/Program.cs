@@ -16,6 +16,7 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args.Length == 2 && args[0] == "--inventory-worker") return RunWorker(args[1]).GetAwaiter().GetResult();
+        if (args.Length > 0 && args[0] == AppUpdateService.ApplyArgument) return AppUpdateService.RunApplier(args);
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
     }
@@ -53,7 +54,8 @@ public static class Bootstrap
         services.AddSingleton(new DiagnosticLog(repository.DataRoot));
         services.AddSingleton<LibrarySearch>().AddSingleton<LibraryViewModel>();
         services.AddSingleton(new RunHistoryStore(repository.DataRoot));
-        var aiSettings = new AiSettingsStore(repository.DataRoot);
+        // Only the real application shares AI settings across copies; isolated data roots (checks) stay self-contained.
+        var aiSettings = new AiSettingsStore(repository.DataRoot, dataRoot is null ? AiSettingsStore.DefaultSharedRoot : null);
         services.AddSingleton(aiSettings).AddSingleton<IAiRuntime>(_ => new AiRuntimeHost(aiSettings.Load()));
         services.AddSingleton<PowerShellContextService>().AddSingleton<ScriptAiService>().AddSingleton<AiAssistantViewModel>();
         services.AddSingleton<IPrivilegeService, WindowsPrivilegeService>();

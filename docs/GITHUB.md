@@ -81,4 +81,18 @@ git log --all --format="%h %an <%ae> | %cn <%ce>"
 
 `.gitattributes` задаёт окончания строк: CRLF для PowerShell и CMD, LF для остальных текстовых файлов. Шрифты и изображения хранятся как бинарные ресурсы.
 
-После отправки GitHub Actions выполняет проверки на Windows, тесты без скачивания модели ИИ и пробную автономную публикацию. Workflow не публикует GitHub Release и не отправляет рабочие данные. Схема CI основана на [документации GitHub](https://docs.github.com/en/actions/tutorials/build-and-test-code/net), [setup-dotnet](https://github.com/actions/setup-dotnet) и [checkout](https://github.com/actions/checkout).
+После отправки GitHub Actions выполняет проверки на Windows, тесты без скачивания модели ИИ и пробную автономную публикацию. Workflow проверок не публикует GitHub Release и не отправляет рабочие данные.
+
+## Выпуск для обновления из приложения
+
+Встроенное обновление (**Настройки → Обновления**) читает последний выпуск `shmonovstudio/SC-ScriptForge` и ждёт в нём файл `SC.ScriptForge-<версия>-win-x64.zip` с SHA256 (дайджест GitHub или файл `.sha256`). Репозиторий должен быть публичным: приложение обращается к GitHub без токена.
+
+1. Увеличьте `<Version>` в `SC.ScriptForge.csproj` и закоммитьте.
+2. Отправьте тег с той же версией:
+
+~~~powershell
+git tag v1.7.2
+git push origin v1.7.2
+~~~
+
+Workflow `release.yml` проверит совпадение тега и версии, выполнит проверки, соберёт пакет через `Tools/Publish-Windows.ps1 -Package` и создаст GitHub Release. В пакете нет `Data`, `AI` и моделей. Локально пакет собирается той же командой, результат — в `artifacts/release/`. Схема CI основана на [документации GitHub](https://docs.github.com/en/actions/tutorials/build-and-test-code/net), [setup-dotnet](https://github.com/actions/setup-dotnet) и [checkout](https://github.com/actions/checkout).
