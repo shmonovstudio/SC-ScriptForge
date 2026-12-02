@@ -77,8 +77,8 @@ public sealed class ScriptRepository
             foreach (var resource in resources.Where(n => n.StartsWith(prefix, StringComparison.Ordinal) && n.EndsWith(".ps1", StringComparison.Ordinal)))
             {
                 var relative = resource[prefix.Length..].Replace('\\', '/');
-                if (installed.Contains(relative)) continue;
                 var target = Path.Combine(ScriptsRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (installed.Contains(relative)) { AddBundledTranslations(assembly, resource, target); continue; }
                 if (!File.Exists(target) && !File.Exists(MetaPath(target)))
                 {
                     using var script = assembly.GetManifestResourceStream(resource)!;
@@ -98,6 +98,23 @@ public sealed class ScriptRepository
         }
     }
 
+    /// <summary>Fills translations that a newer build ships for an already installed bundled script; existing translations are never replaced.</summary>
+    private static void AddBundledTranslations(System.Reflection.Assembly assembly, string resource, string target)
+    {
+        try
+        {
+            if (!File.Exists(MetaPath(target))) return;
+            using var stream = assembly.GetManifestResourceStream(resource + ".meta.json");
+            if (stream is null || System.Text.Json.Nodes.JsonNode.Parse(stream) is not System.Text.Json.Nodes.JsonObject bundled
+                || bundled["Translations"] is not System.Text.Json.Nodes.JsonObject { Count: > 0 } translations) return;
+            if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(MetaPath(target))) is not System.Text.Json.Nodes.JsonObject current
+                || current["Id"]?.ToString() != bundled["Id"]?.ToString() || current["Translations"] is System.Text.Json.Nodes.JsonObject { Count: > 0 }) return;
+            current["Translations"] = translations.DeepClone();
+            AtomicWrite(MetaPath(target), current.ToJsonString(JsonOptions), new UTF8Encoding(false));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+    }
+
     public void CreateCategory(string name)
     {
         lock (_sync)
@@ -105,8 +122,8 @@ public sealed class ScriptRepository
             name = name.Trim();
             if (string.IsNullOrWhiteSpace(name) || name.Length > 70 || name.StartsWith('.') || name.EndsWith('.') ||
                 name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || SafeFileName(name) != name)
-                throw new ArgumentException("Укажите корректное название категории (до 70 символов, без специальных символов пути).");
-            if (Categories.Contains(name, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("Такая категория уже существует.");
+                throw new ArgumentException(L("Укажите корректное название категории (до 70 символов, без специальных символов пути).", "Enter a valid category name (up to 70 characters, no path special characters)."));
+            if (Categories.Contains(name, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException(L("Такая категория уже существует.", "This category already exists."));
             Directory.CreateDirectory(Path.Combine(ScriptsRoot, name));
             ReloadCategories();
         }
@@ -160,7 +177,7 @@ public sealed class ScriptRepository
                 FileUpdated = now
             };
             SaveMeta(entry);
-            Snapshot(entry, "Создание сценария");
+            Snapshot(entry, L("Создание сценария", "Script created"));
             return entry;
         }
     }
@@ -170,7 +187,7 @@ public sealed class ScriptRepository
         lock (_sync)
         {
             if (!File.Exists(sourcePath) || !string.Equals(Path.GetExtension(sourcePath), ".ps1", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Можно импортировать только существующий файл .ps1.");
+                throw new InvalidOperationException(L("Можно импортировать только существующий файл .ps1.", "Only an existing .ps1 file can be imported."));
 
             var path = UniquePath(Path.Combine(ScriptsRoot, SafeCategory(category)), Path.GetFileNameWithoutExtension(sourcePath));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -179,11 +196,11 @@ public sealed class ScriptRepository
             var entry = new ScriptEntry
             {
                 Name = Path.GetFileNameWithoutExtension(sourcePath), FilePath = path, Category = SafeCategory(category),
-                Description = "Импортирован из " + Path.GetFileName(sourcePath), Status = "Draft", Created = now, Updated = now,
+                Description = L("Импортирован из ", "Imported from ") + Path.GetFileName(sourcePath), Status = "Draft", Created = now, Updated = now,
                 FileUpdated = File.GetLastWriteTime(path)
             };
             SaveMeta(entry);
-            Snapshot(entry, "Импорт");
+            Snapshot(entry, L("Импорт", "Import"));
             return entry;
         }
     }
@@ -204,7 +221,7 @@ public sealed class ScriptRepository
     {
         lock (_sync)
         {
-            if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Название не может быть пустым.");
+            if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException(L("Название не может быть пустым.", "The name cannot be empty."));
             // Preserve the original filename when the visible title is renamed. This keeps links and version paths stable.
             var newFolder = Path.Combine(ScriptsRoot, SafeCategory(category));
             Directory.CreateDirectory(newFolder);
@@ -212,7 +229,7 @@ public sealed class ScriptRepository
             var newFile = Path.Combine(newFolder, Path.GetFileName(oldFile));
             if (!string.Equals(oldFile, newFile, StringComparison.OrdinalIgnoreCase))
             {
-                if (File.Exists(newFile)) throw new IOException("Сценарий с таким файлом уже есть в выбранной категории.");
+                if (File.Exists(newFile)) throw new IOException(L("Сценарий с таким файлом уже есть в выбранной категории.", "A script with this file already exists in the selected category."));
                 File.Move(oldFile, newFile);
                 if (File.Exists(MetaPath(oldFile))) File.Move(MetaPath(oldFile), MetaPath(newFile));
                 entry.FilePath = newFile;
@@ -243,7 +260,7 @@ public sealed class ScriptRepository
                 Translations = entry.Translations.ToDictionary(p => p.Key, p => new ScriptTranslation { Name = p.Value.Name, Description = p.Value.Description, Notes = p.Value.Notes })
             };
             SaveMeta(copy);
-            Snapshot(copy, "Копия сценария");
+            Snapshot(copy, L("Копия сценария", "Script copy"));
             return copy;
         }
     }
@@ -260,11 +277,11 @@ public sealed class ScriptRepository
                 var bytes = File.ReadAllBytes(entry.FilePath);
                 encoding = bytes.AsSpan().StartsWith(new byte[] { 0xFF,0xFE,0,0 }) ? new UTF32Encoding(false,true) : bytes.AsSpan().StartsWith(new byte[] { 0,0,0xFE,0xFF }) ? new UTF32Encoding(true,true) : bytes.AsSpan().StartsWith(new byte[] { 0xFF,0xFE }) ? Encoding.Unicode : bytes.AsSpan().StartsWith(new byte[] { 0xFE,0xFF }) ? Encoding.BigEndianUnicode : new UTF8Encoding(bytes.AsSpan().StartsWith(new byte[] { 0xEF,0xBB,0xBF }));
             }
-            Snapshot(entry, reason is null ? "До редактирования" : "До применения SC AI");
+            Snapshot(entry, reason is null ? L("До редактирования", "Before editing") : L("До применения SC AI", "Before applying SC AI"));
             AtomicWrite(entry.FilePath, code, encoding);
             entry.FileUpdated = File.GetLastWriteTime(entry.FilePath);
             SaveMeta(entry);
-            Snapshot(entry, reason ?? "После редактирования");
+            Snapshot(entry, reason ?? L("После редактирования", "After editing"));
         }
     }
 
@@ -276,9 +293,9 @@ public sealed class ScriptRepository
         lock (_sync)
         {
             var path = Path.GetFullPath(entry.FilePath);
-            if (!path.StartsWith(Path.GetFullPath(ScriptsRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException("Скрипт находится вне библиотеки.");
-            if (new FileInfo(path).Length > 1_048_576) throw new IOException("Для ИИ выберите скрипт размером до 1 МБ.");
-            var current = ReadMeta(path); if (current.Id != entry.Id) throw new IOException("Идентификатор скрипта изменился. Обновите библиотеку.");
+            if (!path.StartsWith(Path.GetFullPath(ScriptsRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException(L("Скрипт находится вне библиотеки.", "The script is outside the library."));
+            if (new FileInfo(path).Length > 1_048_576) throw new IOException(L("Для ИИ выберите скрипт размером до 1 МБ.", "For AI, choose a script up to 1 MB."));
+            var current = ReadMeta(path); if (current.Id != entry.Id) throw new IOException(L("Идентификатор скрипта изменился. Обновите библиотеку.", "The script ID has changed. Refresh the library."));
             var bytes = File.ReadAllBytes(path); using var reader = new StreamReader(new MemoryStream(bytes),new UTF8Encoding(false,true),detectEncodingFromByteOrderMarks: true);
             var metadata = new ScriptMetadata(current.Name, current.Category, current.Description, current.Notes, current.Tags.ToArray(), current.Favorite, current.Status);
             return new(entry.Id, path, reader.ReadToEnd(), Convert.ToHexString(SHA256.HashData(bytes)), metadata, MetadataHash(metadata));
@@ -288,11 +305,11 @@ public sealed class ScriptRepository
     {
         lock (_sync)
         {
-            if ((code is null) == (metadata is null)) throw new ArgumentException("Подтвердите одно предложение за раз.");
+            if ((code is null) == (metadata is null)) throw new ArgumentException(L("Подтвердите одно предложение за раз.", "Confirm one proposal at a time."));
             var current = ReadForReview(new ScriptEntry { Id = snapshot.Id, FilePath = snapshot.Path });
-            if (current.ContentHash != snapshot.ContentHash || current.MetadataHash != snapshot.MetadataHash) throw new IOException("Скрипт или его сведения изменились после анализа. Создайте новое предложение; текущие данные сохранены.");
+            if (current.ContentHash != snapshot.ContentHash || current.MetadataHash != snapshot.MetadataHash) throw new IOException(L("Скрипт или его сведения изменились после анализа. Создайте новое предложение; текущие данные сохранены.", "The script or its details changed after analysis. Create a new proposal; your current data is kept."));
             var entry = ReadMeta(snapshot.Path); entry.FilePath = snapshot.Path; entry.FileUpdated = File.GetLastWriteTime(snapshot.Path);
-            if (code is not null) WriteCode(entry, code,"Предложение SC AI",preserveEncoding:true);
+            if (code is not null) WriteCode(entry, code,L("Предложение SC AI", "SC AI proposal"),preserveEncoding:true);
             else { var value = metadata!; EditMetadata(entry, value.Name, value.Category, value.Description, value.Notes, value.Tags, value.Favorite, value.Status); }
             return entry;
         }
@@ -336,7 +353,7 @@ public sealed class ScriptRepository
                 {
                     Path = versionPath,
                     Timestamp = record?.Created ?? File.GetLastWriteTime(versionPath),
-                    Reason = record?.Reason ?? "Снимок версии"
+                    Reason = record?.Reason ?? L("Снимок версии", "Version snapshot")
                 });
             }
             return versions.OrderByDescending(x => x.Timestamp).ToList();
@@ -347,14 +364,14 @@ public sealed class ScriptRepository
     {
         lock (_sync)
         {
-            if (!File.Exists(version.Path)) throw new FileNotFoundException("Не удалось найти сохранённую версию.");
-            Snapshot(entry, "Перед восстановлением");
+            if (!File.Exists(version.Path)) throw new FileNotFoundException(L("Не удалось найти сохранённую версию.", "The saved version could not be found."));
+            Snapshot(entry, L("Перед восстановлением", "Before restoring"));
             var temporary = entry.FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try { File.Copy(version.Path, temporary); File.Move(temporary, entry.FilePath, overwrite: true); }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
             entry.FileUpdated = File.GetLastWriteTime(entry.FilePath);
             SaveMeta(entry);
-            Snapshot(entry, "Восстановлено из истории");
+            Snapshot(entry, L("Восстановлено из истории", "Restored from history"));
         }
     }
 
@@ -424,7 +441,7 @@ public sealed class ScriptRepository
             var root = Path.GetFullPath(ScriptsRoot + Path.DirectorySeparatorChar);
             var target = Path.GetFullPath(Path.Combine(ScriptsRoot, trash.OriginalRelativePath));
             if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Некорректный путь в корзине.");
+                throw new InvalidOperationException(L("Некорректный путь в корзине.", "Invalid path in the trash."));
             if (File.Exists(target) || File.Exists(MetaPath(target))) target = UniquePath(Path.GetDirectoryName(target)!, Path.GetFileNameWithoutExtension(target) + " Restored");
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             var script = Path.Combine(trash.Folder, "script.ps1");
@@ -450,7 +467,7 @@ public sealed class ScriptRepository
         lock (_sync)
         {
             if (Path.GetFullPath(zipPath).StartsWith(Path.GetFullPath(DataRoot + Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Сохраняйте резервную копию вне папки Data.");
+                throw new InvalidOperationException(L("Сохраняйте резервную копию вне папки Data.", "Keep the backup outside the Data folder."));
             var temporary = zipPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -468,7 +485,7 @@ public sealed class ScriptRepository
         lock (_sync)
         {
             var file = new FileInfo(entry.FilePath);
-            if (file.Length > 2_000_000) return $"Размер: {file.Length / 1024d / 1024d:F1} МБ\nПрофиль больших файлов не рассчитывается автоматически.\nИзменён: {entry.FileUpdated:dd.MM.yyyy HH:mm}";
+            if (file.Length > 2_000_000) return L($"Размер: {file.Length / 1024d / 1024d:F1} МБ\nПрофиль больших файлов не рассчитывается автоматически.\nИзменён: {entry.FileUpdated:dd.MM.yyyy HH:mm}", $"Size: {file.Length / 1024d / 1024d:F1} MB\nThe large-file profile is not calculated automatically.\nModified: {entry.FileUpdated:dd.MM.yyyy HH:mm}");
             var code = ReadCode(entry.FilePath);
             var lines = code.Replace("\r\n", "\n").Split('\n');
             var meaningful = lines.Count(l => !string.IsNullOrWhiteSpace(l));
@@ -476,8 +493,8 @@ public sealed class ScriptRepository
             var modules = Regex.Matches(code, @"(?im)^\s*Import-Module\b").Count;
             var versionCount = GetVersions(entry).Count;
             var hasDestructive = Regex.IsMatch(code, @"\b(Remove-ADUser|Remove-Item|Remove-Mailbox|Clear-Content)\b", RegexOptions.IgnoreCase);
-            return $"{meaningful} непустых строк\n{functions} функций · {modules} импортов\n{versionCount} версий в истории\nИзменён: {entry.FileUpdated:dd.MM.yyyy HH:mm}" +
-                   (hasDestructive ? "\n⚠ Есть потенциально удаляющие команды" : "");
+            return L($"{meaningful} непустых строк\n{functions} функций · {modules} импортов\n{versionCount} версий в истории\nИзменён: {entry.FileUpdated:dd.MM.yyyy HH:mm}", $"{meaningful} non-empty lines\n{functions} functions · {modules} imports\n{versionCount} versions in history\nModified: {entry.FileUpdated:dd.MM.yyyy HH:mm}") +
+                   (hasDestructive ? L("\n⚠ Есть потенциально удаляющие команды", "\n⚠ Contains potentially destructive commands") : "");
         }
     }
 
@@ -533,7 +550,7 @@ public sealed class ScriptRepository
     {
         var root = Path.GetFullPath(TrashRoot + Path.DirectorySeparatorChar);
         if (!Path.GetFullPath(folder).StartsWith(root, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Некорректная папка корзины.");
+            throw new InvalidOperationException(L("Некорректная папка корзины.", "Invalid trash folder."));
     }
 
     private static void AtomicWrite(string path, string content, Encoding encoding)
@@ -571,9 +588,9 @@ public sealed class ScriptRepository
     }
 
     private static string Template(string name, string category) =>
-        $"# {name}\r\n# Категория: {category}\r\n# Назначение: добавьте описание\r\n\r\n" +
-        "# Здесь будет ваш PowerShell-сценарий.\r\n" +
-        "# Приложение никогда не выполняет код автоматически.\r\n";
+        L($"# {name}\r\n# Категория: {category}\r\n# Назначение: добавьте описание\r\n\r\n", $"# {name}\r\n# Category: {category}\r\n# Purpose: add a description\r\n\r\n") +
+        L("# Здесь будет ваш PowerShell-сценарий.\r\n", "# Your PowerShell script goes here.\r\n") +
+        L("# Приложение никогда не выполняет код автоматически.\r\n", "# The application never runs code automatically.\r\n");
 
     public sealed class VersionRecord
     {

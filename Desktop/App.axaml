@@ -47,12 +47,17 @@
     </ResourceDictionary>
    </ResourceDictionary.ThemeDictionaries>
    <SolidColorBrush x:Key="ScAccent">#66FCF1</SolidColorBrush><SolidColorBrush x:Key="ScTeal">#45A29E</SolidColorBrush>
+   <SolidColorBrush x:Key="ScCodeText">#E4EDF5</SolidColorBrush>
   </ResourceDictionary>
  </Application.Resources>
  <Application.Styles>
   <FluentTheme><FluentTheme.Palettes><ColorPaletteResources x:Key="Dark" Accent="#66FCF1"/><ColorPaletteResources x:Key="Light" Accent="#0EA8B5"/></FluentTheme.Palettes></FluentTheme>
   <Style Selector="Window"><Setter Property="FontFamily" Value="{StaticResource ScInterfaceFont}"/><Setter Property="FontSize" Value="14"/><Setter Property="Background" Value="{DynamicResource ScBackground}"/><Setter Property="Foreground" Value="{DynamicResource ScText}"/></Style>
   <Style Selector="TextBlock"><Setter Property="Foreground" Value="{DynamicResource ScText}"/></Style>
+  <Style Selector="SelectableTextBlock.aiCode">
+   <Setter Property="Foreground" Value="{DynamicResource ScCodeText}"/>
+   <Setter Property="SelectionForegroundBrush" Value="{DynamicResource ScCodeBackground}"/>
+  </Style>
   <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{DynamicResource ScMuted}"/><Setter Property="FontWeight" Value="Medium"/></Style>
   <Style Selector="TextBlock.soft"><Setter Property="Foreground" Value="{DynamicResource ScSoft}"/><Setter Property="FontWeight" Value="Medium"/></Style>
   <Style Selector="TextBlock.accent"><Setter Property="Foreground" Value="{DynamicResource ScAccentText}"/></Style>

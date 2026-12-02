@@ -31,19 +31,19 @@ public sealed record AiRuntimeOptions
         if (IsExternal)
         {
             if (!Uri.TryCreate(Endpoint?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
-                throw new InvalidOperationException("Укажите адрес сервера ИИ, например http://127.0.0.1:11434/v1 для Ollama.");
-            if (string.IsNullOrWhiteSpace(ExternalModel)) throw new InvalidOperationException("Выберите модель на сервере ИИ в настройках.");
-            if (MaximumOutputTokens is < 128 or > 32768) throw new InvalidOperationException("Лимит ответа должен быть от 128 до 32768 токенов.");
+                throw new InvalidOperationException(L("Укажите адрес сервера ИИ, например http://127.0.0.1:11434/v1 для Ollama.", "Enter the AI server address, for example http://127.0.0.1:11434/v1 for Ollama."));
+            if (string.IsNullOrWhiteSpace(ExternalModel)) throw new InvalidOperationException(L("Выберите модель на сервере ИИ в настройках.", "Choose a model on the AI server in settings."));
+            if (MaximumOutputTokens is < 128 or > 32768) throw new InvalidOperationException(L("Лимит ответа должен быть от 128 до 32768 токенов.", "The response limit must be between 128 and 32768 tokens."));
             return;
         }
         if (!File.Exists(RuntimePath) || !Path.GetFileName(RuntimePath).Equals("llama-server.exe", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Не установлен llama.cpp. Откройте настройки ИИ и установите движок.");
-        if (!File.Exists(ModelPath)) throw new InvalidOperationException("Модель не установлена. Выберите GGUF или установите Qwen3.5 в настройках ИИ.");
-        if (!Enum.IsDefined(ComputeBackend)) throw new InvalidOperationException("Выберите CPU или видеокарту в настройках ИИ.");
+            throw new InvalidOperationException(L("Не установлен llama.cpp. Откройте настройки ИИ и установите движок.", "llama.cpp is not installed. Open AI settings and install the engine."));
+        if (!File.Exists(ModelPath)) throw new InvalidOperationException(L("Модель не установлена. Выберите GGUF или установите Qwen3.5 в настройках ИИ.", "The model is not installed. Choose a GGUF file or install Qwen3.5 in AI settings."));
+        if (!Enum.IsDefined(ComputeBackend)) throw new InvalidOperationException(L("Выберите CPU или видеокарту в настройках ИИ.", "Choose CPU or a graphics card in AI settings."));
         if (ComputeBackend == AiComputeBackend.Vulkan && !File.Exists(Path.Combine(Path.GetDirectoryName(RuntimePath)!, "ggml-vulkan.dll")))
-            throw new InvalidOperationException("Для видеокарты нужен движок Vulkan. Выберите GPU и скачайте модель через приложение ещё раз: готовая модель будет использована повторно.");
+            throw new InvalidOperationException(L("Для видеокарты нужен движок Vulkan. Выберите GPU и скачайте модель через приложение ещё раз: готовая модель будет использована повторно.", "A graphics card requires the Vulkan engine. Choose GPU and download the model through the app again: the existing model will be reused."));
         if (ContextTokens is < 1024 or > MaximumContextTokens || Threads < 1 || Threads > Math.Min(64, Environment.ProcessorCount) || MaximumOutputTokens < 128 || MaximumOutputTokens > ContextTokens / 2)
-            throw new InvalidOperationException("Проверьте настройки производительности: длина ответа не может превышать половину памяти диалога.");
+            throw new InvalidOperationException(L("Проверьте настройки производительности: длина ответа не может превышать половину памяти диалога.", "Check the performance settings: the response length cannot exceed half of the conversation memory."));
     }
 }
 

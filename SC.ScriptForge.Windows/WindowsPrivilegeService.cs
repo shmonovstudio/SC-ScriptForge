@@ -22,10 +22,10 @@ public sealed class WindowsPrivilegeService : IPrivilegeService
         // Descriptors supplied by callers cannot grant arbitrary operations.
         var result = operation.Id switch
         {
-            "inventory.read" => new(true, PermissionRequirement.CurrentUser, "Чтение доступных данных; каждый источник проверяет доступ отдельно."),
-            "script.run" => new(true, PermissionRequirement.CurrentUser, "Выполнение с текущим токеном. Доступ к ресурсам определяет Windows."),
-            "external.connect" => new(false, PermissionRequirement.ExternalAuthorization, "Права проверяет целевой сервер.", "Авторизуйтесь на целевом ресурсе; локальное повышение не предоставляет доменные права."),
-            _ => new PermissionCheckResult(false, operation.Requirement, "Операция не зарегистрирована.")
+            "inventory.read" => new(true, PermissionRequirement.CurrentUser, L("Чтение доступных данных; каждый источник проверяет доступ отдельно.", "Reads available data; each source checks access separately.")),
+            "script.run" => new(true, PermissionRequirement.CurrentUser, L("Выполнение с текущим токеном. Доступ к ресурсам определяет Windows.", "Runs with the current token. Windows decides access to resources.")),
+            "external.connect" => new(false, PermissionRequirement.ExternalAuthorization, L("Права проверяет целевой сервер.", "The target server checks permissions."), L("Авторизуйтесь на целевом ресурсе; локальное повышение не предоставляет доменные права.", "Sign in to the target resource; local elevation does not grant domain rights.")),
+            _ => new PermissionCheckResult(false, operation.Requirement, L("Операция не зарегистрирована.", "The operation is not registered."))
         };
         return Task.FromResult(result);
     }

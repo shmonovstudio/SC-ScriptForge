@@ -10,7 +10,18 @@
     "security",
     "localmachine"
   ],
-  "Translations": {},
+  "Translations": {
+    "ru": {
+      "Name": "Local Certificates",
+      "Description": "Показывает сертификаты в хранилище LocalMachine\\My и сортирует их по сроку окончания.",
+      "Notes": "Можно развить в мониторинг истекающих сертификатов."
+    },
+    "en": {
+      "Name": "Local Certificates",
+      "Description": "Shows the certificates in the LocalMachine\\My store sorted by expiration date.",
+      "Notes": "Can be developed into monitoring of expiring certificates."
+    }
+  },
   "Favorite": false,
   "Created": "2026-10-20T12:00:00",
   "Updated": "2026-10-20T17:48:24.4339978+03:00"

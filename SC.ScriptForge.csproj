@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SC.ScriptForge</AssemblyName>
     <RootNamespace>SC.ScriptForge</RootNamespace>
-    <Version>1.6.1</Version>
+    <Version>1.7.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <ApplicationIcon>Assets\Brand\sc-scriptforge.ico</ApplicationIcon>
@@ -30,7 +30,7 @@
     <ProjectReference Include="SC.AICore\SC.AICore.csproj" />
     <Compile Include="Desktop\**\*.cs" />
     <Compile Include="ViewModels\*.cs" />
-    <Compile Include="Services\AiSettingsStore.cs;Services\ScriptAiService.cs;Services\AiIntentRouter.cs" />
+    <Compile Include="Services\AiSettingsStore.cs;Services\ScriptAiService.cs;Services\AiIntentRouter.cs;Services\AiReference.cs" />
     <Compile Include="Presentation\RunResultPresentation.cs" />
     <AvaloniaResource Include="Assets\Fonts\**\*.ttf;Assets\Brand\sc-scriptforge.ico;Assets\Brand\sc-scriptforge-mark-preview.png" />
     <None Update="Assets\Fonts\Manrope\OFL.txt" CopyToPublishDirectory="PreserveNewest" TargetPath="Licenses\Manrope-OFL.txt" />
@@ -46,4 +46,5 @@
   <Target Name="ExcludePublishDebugSymbols" AfterTargets="ComputeFilesToPublish" Condition="'$(Configuration)' == 'Release'">
     <ItemGroup><ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" /></ItemGroup>
   </Target>
+  <ItemGroup><Using Include="SC.ScriptForge.Services.LibraryLocalization" Static="true" /></ItemGroup>
 </Project>

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,18 @@ using ShmonovStudio.AI;
 
 internal static partial class Checks
 {
+    private const string BrokenHelpScript = """
+        #<#
+        .SYNOPSIS
+            Показывает текущую дату.
+        .PARAMETER Format
+            Формат даты, например yyyy-MM-dd.
+        #>
+        [CmdletBinding()]
+        param([string]$Format = 'yyyy-MM-dd')
+        Get-Date -Format $Format
+        """;
+
     private static async Task AiPublishedAsync()
     {
         var workspace=Path.GetFullPath(Path.Combine(_root,"..","..")); var folder=Path.Combine(workspace,"artifacts","publish-win-x64","AI","Runtime");
@@ -57,6 +70,17 @@ internal static partial class Checks
         var range = ScriptAiService.Range(context,null,2,4); Check(context.Snapshot.Code[range.Start..range.End].Contains("function Get-Пример"), "explicit line range maps to original source offsets");
         var partial = "{\"answer\":\"Текст \\n \\u0410 \\\"цитата\\\"\",\"replacement\":\"$x=1\"}";
         Check(StreamingJson.StringProperty(partial,"answer") == "Текст \n А \"цитата\"" && StreamingJson.StringProperty(partial[..15],"answer").Length > 0, "stream projector decodes partial JSON and escaped Unicode");
+        // Зацикливание из реального ответа: «EventId 1, 2, 4, 6, 7, 10, …» без конца.
+        var counting = new StringBuilder("{\"answer\":\"Скрипт собирает последние 100 событий уровня 'Критический' (EventId ").Append(string.Join(", ",Enumerable.Range(1,400)));
+        var repeated = new StringBuilder("{\"replacement\":\"").Append(string.Concat(Enumerable.Repeat("Write-Host 'Готово'\\n",60)));
+        var samples = new[] { "Data","Runtime","Tools" }.SelectMany(d => Directory.GetFiles(Path.Combine(_root,"..","..",d),"*.ps1",SearchOption.AllDirectories)).Select(File.ReadAllText).Where(s => s.Length > 700).ToArray();
+        static bool AnyPrefixLoops(string text) { for (var length = 600; length <= text.Length; length += 128) if (RepetitionGuard.IsLooping(new StringBuilder(text[..length]))) return true; return false; }
+        Check(RepetitionGuard.IsLooping(counting) && RepetitionGuard.IsLooping(repeated),"loop guard stops a counting loop and repeated lines");
+        Check(samples.Length > 3 && !samples.Any(s => AnyPrefixLoops(JsonSerializer.Serialize(new AiResult("Готово",s,"","","",[])))),"loop guard never fires while streaming the bundled sample scripts");
+        var eventsRequest = await service.RequestAsync(AiTaskDefinition.Get("create"),null,null,0,0,"Привет, напиши скрипт который будет последние критические записи с системы собирать","",null,512,[],default);
+        var plainRequest = await service.RequestAsync(AiTaskDefinition.Get("create"),null,null,0,0,"Напиши скрипт, который выводит текущую дату","",null,512,[],default);
+        Check(eventsRequest.Messages.Last().Content.Contains("Level=1") && !plainRequest.Messages.Last().Content.Contains("Справка"),"verified reference facts are added only for matching topics");
+        Check(eventsRequest.JsonSchema!.IndexOf("\"replacement\"",StringComparison.Ordinal) < eventsRequest.JsonSchema.IndexOf("\"answer\"",StringComparison.Ordinal),"model writes code before explaining it");
         var valid = new AiResult("Добавлен комментарий","function Get-Пример {\n  # Понятный комментарий\n  'Привет'\n}","","","",[]);
         var versions = repository.GetVersions(entry).Count; var hash = repository.ReadForReview(entry).ContentHash;
         var proposal = await service.ProposeAsync(AiTaskDefinition.All.First(t => t.Id == "comments"),context,function,0,0,valid,default);
@@ -79,6 +103,16 @@ internal static partial class Checks
         var brokenContext = await service.ContextAsync(brokenEntry);
         var fixRequest = await service.RequestAsync(fixTask,brokenContext,brokenContext.Choices[0],0,0,"","",null,512,[],default);
         Check(brokenContext.Inspection.Errors.Length > 0 && fixRequest.Messages.Last().Content.Contains("PowerShell Parser нашёл") && fixRequest.JsonSchema!.Contains("minLength"),"fix request shows Parser errors to the model and requires corrected code");
+        var invalidDraft = await service.DraftAsync(new("", BrokenHelpScript, "Дата", "Показывает дату", "", ["дата"]), default);
+        var entryCount = repository.LoadAll().Count;
+        var blocked = 0;
+        foreach (var draft in new[] { invalidDraft, invalidDraft with { SyntaxValid = true } })
+        {
+            try { await service.CreateScriptAsync(draft, "Дата", "Windows", "", []); }
+            catch (InvalidOperationException) { blocked++; }
+        }
+        Check(!invalidDraft.SyntaxValid && blocked == 2 && repository.LoadAll().Count == entryCount,
+            "malformed help blocks prevent creating a library entry even when a caller claims syntax passed");
         var metadata = await service.ProposeAsync(AiTaskDefinition.All.First(t => t.Id == "tags"),context,function,0,0,new("Название и теги","","Переименованный ИИ пример","","",["powershell","пример"]),default);
         var id = changed.Id; var history = repository.GetVersions(changed).Count; changed = await service.ApplyAsync(metadata!);
         Check(changed.Id == id && changed.Name == "Переименованный ИИ пример" && repository.GetVersions(changed).Count >= history && changed.Tags.Contains("пример"),"reviewed metadata rename preserves stable ID and history");
@@ -135,6 +169,7 @@ internal static partial class Checks
         public event Action<AiRuntimeState>? StateChanged;
         public AiRequest? LastRequest { get; private set; }
         public bool Hold { get; set; }
+        public Task? ResponseCompletion { get; set; }
         public string Response { get; set; } = JsonSerializer.Serialize(new AiResult("### Назначение\n**Get-Date** возвращает дату.\n\n```powershell\nGet-Date -Format 'yyyy-MM-dd'\n```","","","","",[]));
         /// <summary>Ответы по очереди для многошаговых сценариев; когда очередь пуста — <see cref="Response"/>.</summary>
         public Queue<string> Responses { get; } = new();
@@ -146,6 +181,7 @@ internal static partial class Checks
             if (Hold) { yield return new("{\"answer\":\"Неполный ответ"); await Task.Delay(Timeout.Infinite,cancellationToken); }
             var response = Responses.Count > 0 ? Responses.Dequeue() : Response;
             for (var offset=0;offset<response.Length;offset+=40) { cancellationToken.ThrowIfCancellationRequested(); yield return new(response.Substring(offset,Math.Min(40,response.Length-offset)),offset+40>=response.Length); await Task.Delay(10,cancellationToken); }
+            if (ResponseCompletion is { } completion) await completion.WaitAsync(cancellationToken);
         }
         public Task UnloadAsync(CancellationToken cancellationToken = default) { State = new("Выгружено",false); StateChanged?.Invoke(State); return Task.CompletedTask; }
         public void Dispose() { }
@@ -194,8 +230,36 @@ internal static partial class Checks
         // Новый скрипт без прикреплённого контекста: живой код, черновик, сохранение в библиотеку.
         vm.Instruction="Напиши скрипт, который выводит текущую дату"; await Task.Delay(50);
         Check(vm.AutoDetect && vm.EffectiveTask.Id=="create" && Named<Button>(window,"AiIntent").IsEffectivelyVisible,"composer shows the automatically detected task instead of a long task list");
-        runtime.Response=JsonSerializer.Serialize(new AiResult("Скрипт выводит дату. Запустите без параметров.","[CmdletBinding()]\nparam([string]$Format = 'yyyy-MM-dd')\nGet-Date -Format $Format","Текущая дата","Выводит текущую дату в заданном формате.","",["дата","пример"]));
-        await vm.GenerateAsync(); await Task.Delay(200);
+        runtime.Response=JsonSerializer.Serialize(new AiResult("Скрипт выводит дату. Запустите без параметров.","[CmdletBinding()]\nparam([string]$Format = 'yyyy-MM-dd')\nGet-Date -Format $Format","Текущая дата","Выводит текущую дату в заданном формате.","",["дата","пример"]), JsonSerializerOptions.Web);
+        var responseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.ResponseCompletion = responseCompletion.Task;
+        var scriptGeneration = vm.GenerateAsync();
+        var app = Application.Current!;
+        var originalTheme = app.RequestedThemeVariant;
+        try
+        {
+            await WaitUntil(() => vm.Draft.Contains("Get-Date"), TimeSpan.FromSeconds(5));
+            var liveCode = Named<SelectableTextBlock>(window, "AiLiveCode");
+            var liveFrame = liveCode.FindAncestorOfType<Border>();
+            foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+            {
+                app.RequestedThemeVariant = theme;
+                window.UpdateLayout();
+                Check(vm.IsBusy && liveCode.ActualThemeVariant == theme && liveCode.IsEffectivelyVisible && liveCode.Text?.Contains("Get-Date") == true
+                    && liveCode.SelectionStart == liveCode.SelectionEnd
+                    && liveCode.Foreground is ISolidColorBrush foreground && liveFrame?.Background is ISolidColorBrush background
+                    && Contrast(foreground.Color, background.Color) >= 4.5,
+                    $"streaming code is readable without a selection in the {theme} theme");
+                SaveFrame(window, $"ai-streaming-{theme}");
+            }
+        }
+        finally
+        {
+            app.RequestedThemeVariant = originalTheme;
+            responseCompletion.SetResult();
+            runtime.ResponseCompletion = null;
+        }
+        await scriptGeneration; await Task.Delay(200);
         Check(vm.HasNewScript && vm.NewScript!.SyntaxValid && vm.Draft.Contains("Get-Date") && Named<Border>(window,"AiNewScriptCard").IsEffectivelyVisible && Named<Button>(window,"AiSaveScript").IsEnabled,"AI writes a new script as a reviewable draft with save action");
         Check(runtime.LastRequest!.JsonSchema!.Contains("minLength") && runtime.LastRequest.Messages.Last().Content.Contains("Напиши новый законченный PowerShell-скрипт"),"new script request uses the dedicated generation contract");
         SaveFrame(window,"ai-new-script");
@@ -211,6 +275,38 @@ internal static partial class Checks
         var created = await vm.SaveNewScriptAsync(vm.NewScript!,"Текущая дата","Windows","Выводит дату",["дата"]);
         await WaitUntil(()=>library.Entries.Count>before,TimeSpan.FromSeconds(5));
         Check(created is not null && ScriptRepository.ReadCode(created.FilePath).Contains("ComputerName") && !vm.HasNewScript && library.Entries.Any(e=>e.Id==created.Id),"saving the draft creates a library script without running it");
+
+        vm.NewConversation();
+        var brokenReply = new AiResult("Скрипт выводит текущую дату.", BrokenHelpScript, "Дата", "Показывает дату", "", ["дата"]);
+        runtime.Response = JsonSerializer.Serialize(brokenReply);
+        before = runtime.Requests;
+        vm.Instruction = "Напиши скрипт, который выводит текущую дату";
+        await vm.GenerateAsync(); await Task.Delay(150);
+        Check(runtime.Requests == before + 3 && vm.NewScript is { SyntaxValid: false } && !vm.CanSaveNewScript
+            && vm.Turns.Last().Completion.Contains("Сохранение недоступно") && !Named<Button>(window,"AiSaveScript").IsEnabled
+            && runtime.LastRequest!.Messages.Last().Content.Contains("Ошибки Parser"),
+            "a malformed help block is retried and stays visibly blocked in the conversation if all attempts fail");
+        Click(Named<Button>(window,"AiOpenCode")); await Task.Delay(100);
+        var saveFromCode = Named<Button>(window,"AiSaveFromCode");
+        Check(saveFromCode.IsEffectivelyVisible && !saveFromCode.IsEnabled && vm.Validation.Contains("Строка"),
+            "the code tab shows parser diagnostics and blocks saving the same draft");
+        before = library.Entries.Count;
+        Check(await vm.SaveNewScriptAsync(vm.NewScript!, "Дата", "Windows", "", []) is null && library.Entries.Count == before,
+            "the view model rejects saving the invalid draft directly");
+
+        Named<TabControl>(window,"AiTabs").SelectedIndex = 0;
+        runtime.Responses.Enqueue(JsonSerializer.Serialize(brokenReply));
+        runtime.Response = JsonSerializer.Serialize(brokenReply with { Replacement = BrokenHelpScript[1..] });
+        before = runtime.Requests;
+        vm.Instruction = "Исправь ошибки";
+        await vm.GenerateAsync();
+        Check(runtime.Requests == before + 2 && vm.CanSaveNewScript && vm.NewScript is { SyntaxValid: true },
+            "a successful automatic repair unlocks saving the new script");
+        var checkedCode = vm.NewScript!.Code;
+        var repairedScript = await vm.SaveNewScriptAsync(vm.NewScript, "Дата", "Windows", "", []);
+        var definition = await new ScriptParameterService().InspectAsync(repairedScript!.FilePath, PowerShellHost.InstalledEngines().First());
+        Check(ScriptRepository.ReadCode(repairedScript.FilePath) == checkedCode && definition.Parameters.Any(p => p.Name == "Format"),
+            "the saved script contains the exact checked text and the run form reads its parameters");
 
         // Работа с прикреплённым скриптом.
         vm.NewConversation(); vm.SelectedEntry = library.Entries.First(e=>e.Id==entry.Id); await vm.Preparation; await Task.Delay(250); SaveFrame(window,"ai-ready");
@@ -230,6 +326,10 @@ internal static partial class Checks
         runtime.Hold=true; vm.Instruction="Остановить этот ответ"; generation=vm.GenerateAsync(); await WaitUntil(()=>vm.Turns.Count==3 && vm.Answer.Length>0,TimeSpan.FromSeconds(2));
         Click(Named<Button>(window,"AiCancel")); await generation; runtime.Hold=false;
         Check(!vm.IsBusy && !vm.HasProposal && vm.Turns.Last().Finished && vm.Turns.Last().Completion.Contains("Остановлено"),"stop preserves a clearly marked partial reply and creates no applicable change");
+        vm.Instruction="Почему ты так ответил?"; await vm.GenerateAsync();
+        Check(runtime.LastRequest!.Messages.Any(m=>m.Role=="user" && m.Content=="Остановить этот ответ") && runtime.LastRequest.Messages.Any(m=>m.Role=="assistant" && m.Content.Contains("Неполный ответ") && m.Content.Contains("прерван")),"the next message still sees the stopped reply as part of the dialogue");
+        runtime.Response="{\"answer\":\"EventId " + string.Join(", ",Enumerable.Range(1,600)) + "\"}"; vm.Instruction="Какие события критические?"; await vm.GenerateAsync();
+        Check(!vm.IsBusy && vm.Status.Contains("зациклилась") && vm.Turns.Last().Finished && vm.Turns.Last().Answer.Length < 2500,"a looping reply is cut off early with an explanation");
         Click(Named<Button>(window,"AiNewConversation"));
         Check(!vm.HasTurns && vm.Answer.Length==0 && vm.Instruction.Length==0 && vm.SelectedEntry?.Id==entry.Id,"new dialogue clears transcript and retains selected script");
         vm.Instruction="Добавь комментарии"; Check(vm.EffectiveTask.Id=="comments","edit request on an attached script is detected as a code change");
@@ -316,8 +416,15 @@ internal static partial class Checks
         using(var native=Process.GetProcessById(pid!.Value)) Results.Add("OBSERVATION Qwen3.5 4B CPU working set after generation: "+(native.WorkingSet64/1024d/1024d).ToString("F1")+" MiB");
         using var cancel=new CancellationTokenSource(); var cancelled=false; var received=false;
         try { await foreach(var delta in runtime.GenerateAsync(new([new("user","Перечисли 100 советов по PowerShell с пояснениями.")],1024),cancel.Token)) { if(delta.Text.Length>0) { received=true; cancel.Cancel(); } } } catch(OperationCanceledException) { cancelled=true; }
-        var exited=false; try { using var process=Process.GetProcessById(pid!.Value); exited=process.HasExited; } catch(ArgumentException) { exited=true; }
-        Check(received && cancelled && !runtime.State.Loaded && exited,"cancelling live generation stops native CPU process and frees model");
+        bool Exited() { try { using var process=Process.GetProcessById(pid!.Value); return process.HasExited; } catch(ArgumentException) { return true; } }
+        Check(received && cancelled && runtime.State.Loaded && !Exited() && runtime.OwnedProcessId==pid,"cancelling live generation stops the answer but keeps the model loaded");
+        // llama-server must drop the abandoned request on disconnect; otherwise this reply would wait for all 1024 tokens.
+        var afterCancel=Stopwatch.StartNew(); var reply=new StringBuilder();
+        await foreach(var delta in runtime.GenerateAsync(new([new("user","Ответь одним словом: Привет.")],16))) reply.Append(delta.Text);
+        Results.Add("OBSERVATION reply right after cancel: "+afterCancel.Elapsed.TotalSeconds.ToString("F2")+"s");
+        Check(reply.Length>0 && runtime.OwnedProcessId==pid && afterCancel.Elapsed<TimeSpan.FromSeconds(20),"the next request after cancel reuses the loaded model without waiting for the abandoned answer");
+        await runtime.UnloadAsync();
+        Check(!runtime.State.Loaded && Exited(),"unloading stops native CPU process and frees model");
         // The real result is shown through the production view model and review UI, with no fake chat transcript.
         using var services=Bootstrap.CreateServices(root,_worker,installBundledScripts:false); var window=services.GetRequiredService<MainWindow>(); window.Width=1370; window.Height=880; window.Show();
         await WaitUntil(()=>window.Library.Entries.Count>0,TimeSpan.FromSeconds(10)); var vm=services.GetRequiredService<AiAssistantViewModel>();

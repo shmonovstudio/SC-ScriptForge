@@ -11,10 +11,10 @@ public sealed class PowerShellDependencyService
 {
     public async Task<PowerShellDependencies> InspectAsync(string source, CancellationToken cancellationToken = default)
     {
-        var engine = PowerShellHost.InstalledEngines().FirstOrDefault() ?? throw new InvalidOperationException("PowerShell недоступен для проверки зависимостей.");
+        var engine = PowerShellHost.InstalledEngines().FirstOrDefault() ?? throw new InvalidOperationException(L("PowerShell недоступен для проверки зависимостей.", "PowerShell is unavailable for dependency checks."));
         var info = PowerShellHost.StartInfo(engine, PowerShellHost.ReadRuntimeScript("InspectDependencies.ps1"));
         info.StandardInputEncoding = new UTF8Encoding(false);
-        using var process = Process.Start(info) ?? throw new IOException("Не удалось проверить зависимости PowerShell.");
+        using var process = Process.Start(info) ?? throw new IOException(L("Не удалось проверить зависимости PowerShell.", "Could not check PowerShell dependencies."));
         using var job = new ExecutionJob(process);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -25,14 +25,14 @@ public sealed class PowerShellDependencyService
             await process.StandardInput.WriteAsync(source.AsMemory(), timeout.Token); process.StandardInput.Close();
             await process.WaitForExitAsync(timeout.Token);
             var json = await output; _ = await errors;
-            if (process.ExitCode != 0 || json.Length > 262144) throw new InvalidOperationException("Проверка зависимостей не завершилась. Код скрипта не выполнялся.");
+            if (process.ExitCode != 0 || json.Length > 262144) throw new InvalidOperationException(L("Проверка зависимостей не завершилась. Код скрипта не выполнялся.", "The dependency check did not finish. The script code was not run."));
             return JsonSerializer.Deserialize<PowerShellDependencies>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-                ?? throw new InvalidDataException("Не удалось прочитать результат проверки зависимостей.");
+                ?? throw new InvalidDataException(L("Не удалось прочитать результат проверки зависимостей.", "Could not read the dependency check result."));
         }
         catch (OperationCanceledException)
         {
             job.Terminate();
-            if (!cancellationToken.IsCancellationRequested) throw new TimeoutException("Проверка зависимостей превысила 20 секунд. Код скрипта не выполнялся.");
+            if (!cancellationToken.IsCancellationRequested) throw new TimeoutException(L("Проверка зависимостей превысила 20 секунд. Код скрипта не выполнялся.", "The dependency check exceeded 20 seconds. The script code was not run."));
             throw;
         }
     }

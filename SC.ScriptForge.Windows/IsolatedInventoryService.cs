@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using SC.ScriptForge.Core;
+using SC.ScriptForge.Services;
 
 namespace SC.ScriptForge.Windows;
 
@@ -17,6 +18,7 @@ public sealed class IsolatedInventoryService(string categoryId, string executabl
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var arg in prefixArguments ?? []) info.ArgumentList.Add(arg);
         info.ArgumentList.Add("--inventory-worker"); info.ArgumentList.Add(CategoryId);
+        info.Environment[LibraryLocalization.EnvironmentVariable] = LibraryLocalization.Language;
         using var process = new Process { StartInfo = info };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(18));
