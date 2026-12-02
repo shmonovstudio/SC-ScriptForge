@@ -5,11 +5,14 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using SC.ScriptForge.Core;
 using SC.ScriptForge.Models;
 using SC.ScriptForge.Presentation;
@@ -47,28 +50,56 @@ public sealed class ScriptRunWindow : Window
         var remember = new CheckBox { Content = Ui.Text(L("Запоминать параметры", "Remember parameters"), size: 12), Margin = new(2, 0) };
         ToolTip.SetTip(remember, L("Пароли, токены и другие секретные значения не сохраняются.", "Passwords, tokens and other secret values are not saved."));
         remember.Bind(Avalonia.Controls.Primitives.ToggleButton.IsCheckedProperty, new Binding("RememberParameters") { Mode = BindingMode.TwoWay });
-        var run = Ui.Button(L("Запустить задачу", "Run task"), () => SafeAsync(async () => { await ViewModel.RunAsync(); _log.Event("script.completed"); }), "primary");
-        run.Name = "RunStart"; run.MinWidth = 174; run.MinHeight = 42; run.HorizontalContentAlignment = HorizontalAlignment.Center;
-        run.Bind(ContentControl.ContentProperty, new Binding("RunButtonText")); run.Bind(IsEnabledProperty, new Binding("CanRun"));
+        var run = Ui.Button(L("Запустить скрипт", "Run script"), () => StartAsync(), "primary");
+        run.Name = "RunStart";
+        run.Content = Ui.Row(Ui.Icon("play", 16), Ui.Bound("RunButtonText"));
+        run.Bind(AutomationProperties.NameProperty, new Binding("RunButtonText"));
+        run.Bind(IsVisibleProperty, new Binding("CanRun"));
+        ToolTip.SetTip(run, "Ctrl+Enter");
+        AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.Control || !ViewModel.CanRun) return;
+            e.Handled = true;
+            await StartAsync();
+        }, RoutingStrategies.Tunnel);
         var stop = Ui.WithIcon(Ui.Action(L("Остановить", "Stop"), ViewModel.Stop, "ghost"), "stop"); stop.Name = "RunStop";
-        stop.Bind(IsVisibleProperty, new Binding("IsRunning")); stop.Bind(IsEnabledProperty, new Binding("IsRunning"));
+        stop.Bind(IsVisibleProperty, new Binding("IsRunning"));
         var reload = Ui.Button(L("Обновить параметры", "Refresh parameters"), () => SafeAsync(ViewModel.ReloadAsync)); reload.Bind(IsEnabledProperty, new Binding("CanEdit"));
-        var bypass = Ui.Button(L("Только этот раз · Bypass", "This time only · Bypass"), () => SafeAsync(async () =>
+        reload.Bind(IsVisibleProperty, new Binding("CanRefreshFromSettings"));
+        var retry = Ui.Button(L("Проверить снова", "Check again"), () => SafeAsync(ViewModel.ReloadAsync));
+        retry.Name = "RunRecheck";
+        retry.Bind(ContentControl.ContentProperty, new Binding("RecheckText"));
+        retry.Bind(AutomationProperties.NameProperty, new Binding("RecheckText"));
+        retry.Bind(IsVisibleProperty, new Binding("CanRecheck"));
+        var bypass = Ui.WithIcon(Ui.Button(L("Запустить один раз…", "Run once…"), () => SafeAsync(async () =>
         {
-            if (await Dialogs.ConfirmAsync(this, L("Разовый запуск с Bypass", "One-time run with Bypass"), L("Выбранный скрипт сможет выполнять действия с вашими правами. Ограничение Execution Policy снимается только для одного процесса; это не песочница. Продолжайте, только если доверяете коду.", "The selected script will be able to act with your rights. The Execution Policy restriction is lifted for a single process only; this is not a sandbox. Continue only if you trust the code."))) await ViewModel.RunAsync(true);
-        })); bypass.Bind(IsEnabledProperty, new Binding("CanBypassOnce"));
-        var allow = Ui.Button(L("Разрешить локальные…", "Allow local scripts…"), () => SafeAsync(async () =>
+            if (await Dialogs.ConfirmAsync(this, L("Разрешить один запуск?", "Allow this run once?"),
+                L($"Скрипт «{entry.DisplayName}» выполнится с вашими правами. Этот процесс PowerShell использует режим Bypass. Продолжайте, только если доверяете скрипту.",
+                    $"“{entry.DisplayName}” will run with your permissions. This PowerShell process will use Bypass. Continue only if you trust the script.")))
+                await StartAsync(bypassOnce: true);
+        }), "primary"), "play");
+        bypass.Name = "RunOnce"; bypass.Bind(IsVisibleProperty, new Binding("CanBypassOnce"));
+        var allow = Ui.Button(L("Разрешить локальные скрипты…", "Allow local scripts…"), () => SafeAsync(async () =>
         {
-            if (await Dialogs.ConfirmAsync(this, L("Изменить CurrentUser на RemoteSigned?", "Change CurrentUser to RemoteSigned?"), L("Настройка затронет выбранный PowerShell для вашей учётной записи, в том числе вне SC ScriptForge. Групповые политики сохраняют приоритет. Для скачанных скриптов может потребоваться подпись.", "This setting affects the selected PowerShell for your account, including outside SC ScriptForge. Group Policy keeps precedence. Downloaded scripts may require a signature."))) await ViewModel.AllowLocalScriptsAsync();
-        })); allow.Bind(IsEnabledProperty, new Binding("CanAllowLocalScripts"));
-        var policyBody = Ui.Stack(Ui.Field("PowerShell", engine), reload, Ui.Bound("PolicySummary", "muted"), Ui.Bound("PolicyDetails", "muted"), bypass, allow); policyBody.Spacing = 12;
-        var policy = SectionExpander(L("Движок и разрешения", "Engine and permissions"), policyBody); policy.Name = "RunEngineSettings";
+            if (await Dialogs.ConfirmAsync(this, L("Разрешить локальные скрипты для вашей учётной записи?", "Allow local scripts for your account?"),
+                L("Для выбранного PowerShell будет сохранена политика RemoteSigned. Она действует и вне SC ScriptForge. Скачанным скриптам может понадобиться подпись.",
+                    "The selected PowerShell will use RemoteSigned for your account, including outside SC ScriptForge. Downloaded scripts may require a signature.")))
+                await ViewModel.AllowLocalScriptsAsync();
+        }));
+        allow.Name = "RunAllowLocal"; allow.Bind(IsVisibleProperty, new Binding("CanAllowLocalScripts"));
+        var policySummary = Ui.Bound("PolicySummary", "muted"); policySummary.FontSize = 12;
+        var engineField = Ui.Field(L("Версия PowerShell", "PowerShell version"), engine);
+        engineField.IsVisible = ViewModel.Engines.Count > 1;
+        var policyBody = Ui.Stack(engineField, policySummary, reload, allow);
+        var policy = SectionExpander(L("Настройки PowerShell", "PowerShell settings"), policyBody); policy.Name = "RunEngineSettings";
+        policy.IsVisible = ViewModel.Engines.Count > 0;
         _fields.Spacing = 12;
         var parameterHeading = Ui.Row(Ui.Icon("settings", 16), Ui.Text(L("Параметры запуска", "Run parameters"), "section", 14)); parameterHeading.Spacing = 9;
         var parameterBody = Ui.Stack(sets, _fields); parameterBody.Spacing = 16;
         var parameterCard = Feedback.Panel(parameterBody, 16); parameterCard.Name = "RunParameters";
-        var localHint = Ui.Text(L("Выполняется локально с вашими правами.\nЛимит времени — 10 минут.", "Runs locally with your rights.\nTime limit — 10 minutes."), "muted", 11); localHint.LineHeight = 17; localHint.Margin = new(3, 0);
-        var left = Ui.Stack(parameterCard, remember, policy, localHint); left.Spacing = 16;
+        remember.Bind(IsEnabledProperty, new Binding("CanEdit"));
+        remember.Bind(IsVisibleProperty, new Binding("HasPreparedScript"));
+        var left = Ui.Stack(parameterCard, remember, policy); left.Spacing = 14;
         var errorText = new SelectableTextBlock { Name = "RunErrorText", TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 19 };
         errorText.Bind(SelectableTextBlock.TextProperty, new Binding("Error"));
         Ui.Resource(errorText, TextBlock.ForegroundProperty, "ScDanger");
@@ -78,10 +109,27 @@ public sealed class ScriptRunWindow : Window
         }), "ghost"), "copy"); copyError.Name = "RunCopyError";
         copyError.FontSize = 11; copyError.MinHeight = 28; copyError.Padding = new(8, 4);
         var errorHeading = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-        errorHeading.Children.Add(Ui.Text(L("Ошибка запуска", "Run error"), "section", 13)); errorHeading.Children.Add(copyError.Place(0, 1));
-        var retry = Ui.Button(L("Обновить параметры", "Refresh parameters"), () => SafeAsync(ViewModel.ReloadAsync)); retry.Bind(IsEnabledProperty, new Binding("CanEdit"));
-        var error = Feedback.Callout(Tone.Danger, "failed", Ui.Stack(errorHeading, errorText, retry));
-        error.Name = "RunError"; error.Bind(IsVisibleProperty, new Binding("HasError"));
+        var errorTitle = Ui.Text(L("Ошибка запуска", "Run error"), "section", 13);
+        ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ViewModel.HasPreparationError))
+                errorTitle.Text = ViewModel.HasPreparationError ? L("Ошибка подготовки скрипта", "Script preparation failed") : L("Ошибка запуска", "Run error");
+        };
+        errorHeading.Children.Add(errorTitle); errorHeading.Children.Add(copyError.Place(0, 1));
+        var error = Feedback.Callout(Tone.Danger, "failed", Ui.Stack(errorHeading, errorText));
+        error.Name = "RunError"; error.Bind(IsVisibleProperty, new Binding("ShowErrorCard"));
+        var policyTitle = Ui.Bound("PolicyHeading", "section"); policyTitle.FontSize = 14;
+        var policyDetails = Ui.Bound("PolicyDetails", "soft"); policyDetails.FontSize = 12; policyDetails.LineHeight = 19;
+        var policyError = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        policyError.Bind(SelectableTextBlock.TextProperty, new Binding("Error"));
+        policyError.Bind(IsVisibleProperty, new Binding("ShowPolicyError"));
+        var copyPolicy = Ui.WithIcon(Ui.Button(L("Копировать сведения", "Copy details"), () => SafeAsync(async () =>
+        {
+            if (Clipboard is { } clipboard) await clipboard.SetTextAsync(ViewModel.PolicyDiagnostic);
+        }), "ghost"), "copy");
+        copyPolicy.Bind(IsVisibleProperty, new Binding("CanRecheck"));
+        var policyHint = Feedback.Callout(Tone.Warning, "warning", Ui.Stack(policyTitle, policyDetails, policyError, copyPolicy));
+        policyHint.Name = "RunPolicyHint"; policyHint.Bind(IsVisibleProperty, new Binding("ShowPolicyHint"));
         var notice = Ui.Bound("Notice", "muted"); notice.Bind(IsVisibleProperty, new Binding("HasNotice"));
         var consoleFrame = new Border { Child = _consoleScroll, Height = 240, CornerRadius = new(10), BorderThickness = new(1), ClipToBounds = true };
         Ui.Resource(consoleFrame, Border.BackgroundProperty, "ScCodeBackground"); Ui.Resource(consoleFrame, Border.BorderBrushProperty, "ScBorder");
@@ -95,7 +143,7 @@ public sealed class ScriptRunWindow : Window
         var logActions = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 6, LineSpacing = 6 }; logActions.Children.Add(folder); logActions.Children.Add(copyLog);
         _diagnostics = SectionExpander(L("Расширенная диагностика", "Advanced diagnostics"), Ui.Stack(consoleFrame, logPath, logActions)); _diagnostics.Name = "RunDiagnostics";
         _diagnostics.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty && _diagnostics.IsExpanded) RenderConsole(); };
-        var right = Ui.Stack(error, notice, _results, _diagnostics); right.Spacing = 16;
+        var right = Ui.Stack(policyHint, error, notice, _results, _diagnostics); right.Spacing = 16;
         if (explainError is not null)
         {
             _askAi = Ui.Action(L("Исправить ошибку в SC AI", "Fix the error with SC AI"),() =>
@@ -106,9 +154,13 @@ public sealed class ScriptRunWindow : Window
             });
             _askAi.IsVisible = false; _askAi.Bind(IsEnabledProperty,new Binding("CanEdit")); right.Children.Add(_askAi);
         }
-        var root = new Grid { Name = "RunWorkspace", RowDefinitions = new("Auto,*,Auto"), RowSpacing = 22, Margin = new(28, 24) };
+        var root = new Grid { Name = "RunWorkspace", RowDefinitions = new("Auto,*,Auto"), RowSpacing = 18, Margin = new(28, 24) };
         var title = Ui.Text(entry.DisplayName, "heading", 24); title.Name = "RunTitle"; title.LineHeight = 32;
-        var headingCopy = Ui.Stack(Ui.Text(L("ЗАПУСК СКРИПТА", "RUN SCRIPT"), "eyebrow", 10), title, Ui.Text(L("Настройте параметры и просмотрите результат выполнения", "Configure the parameters and review the run result"), "muted", 12)); headingCopy.Spacing = 5;
+        var file = Ui.Text(Path.GetFileName(entry.FilePath), "muted", 12);
+        ToolTip.SetTip(file, entry.FilePath);
+        var engineName = Ui.Bound("SelectedEngine.Name", "muted"); engineName.FontSize = 12; engineName.Margin = new(0, 0, 14, 0);
+        var metadata = new WrapPanel { Children = { engineName, file } };
+        var headingCopy = Ui.Stack(title, metadata); headingCopy.Spacing = 5;
         var header = new Grid { ColumnDefinitions = new("46,*"), ColumnSpacing = 14 };
         var badge = Ui.IconBadge("script", 21); badge.Width = badge.Height = 46; badge.VerticalAlignment = VerticalAlignment.Top; badge.Margin = new(0, 5, 0, 0);
         header.Children.Add(badge); header.Children.Add(headingCopy.Place(0, 1)); root.Children.Add(header);
@@ -116,18 +168,30 @@ public sealed class ScriptRunWindow : Window
         var parameterColumn = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 12 };
         parameterHeading.VerticalAlignment = VerticalAlignment.Center;
         parameterColumn.Children.Add(new Border { Name = "RunParametersHeading", Child = parameterHeading, MinHeight = 32 });
-        parameterColumn.Children.Add(Ui.Scroll(left).Place(1, 0)); body.Children.Add(parameterColumn);
+        var parameterScroll = Ui.Scroll(left); parameterScroll.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
+        parameterColumn.Children.Add(parameterScroll.Place(1, 0)); body.Children.Add(parameterColumn);
         var resultColumn = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 12 };
         var resultHeading = new Grid { Name = "RunResultsHeading", ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, MinHeight = 32 };
         resultHeading.Children.Add(Ui.Row(Ui.Icon("list", 16), Ui.Text(L("Результат выполнения", "Run result"), "section", 14)));
         resultHeading.Children.Add(copy.Place(0, 1)); resultColumn.Children.Add(resultHeading);
-        var resultScroll = Ui.Scroll(right); resultScroll.Name = "RunResultScroll"; resultColumn.Children.Add(resultScroll.Place(1, 0));
+        var resultScroll = Ui.Scroll(right);
+        resultScroll.Name = "RunResultScroll";
+        resultScroll.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
+        resultColumn.Children.Add(resultScroll.Place(1, 0));
         body.Children.Add(resultColumn.Place(0, 1)); root.Children.Add(body.Place(1, 0));
-        var actions = Ui.Row(run, stop); actions.Spacing = 10;
-        var status = Ui.Bound("Status", "muted"); status.FontSize = 12; status.TextTrimming = TextTrimming.CharacterEllipsis; status.TextWrapping = TextWrapping.NoWrap; status.MaxWidth = 300;
+        foreach (var button in new[] { run, bypass, retry, stop })
+        {
+            button.MinWidth = 154;
+            button.MinHeight = 42;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        }
+        var actions = Ui.Row(run, bypass, retry, stop);
+        var status = Ui.Bound("LaunchStatus", "section"); status.FontSize = 13;
         var elapsed = Ui.Bound("Elapsed", "mono"); elapsed.FontSize = 11; Ui.Resource(elapsed, TextBlock.ForegroundProperty, "ScMuted");
-        var state = Ui.Row(status, elapsed); state.Spacing = 14; state.HorizontalAlignment = HorizontalAlignment.Right;
-        var footer = new Grid { Name = "RunFooter", ColumnDefinitions = new("Auto,*"), ColumnSpacing = 20 }; footer.Children.Add(actions); footer.Children.Add(state.Place(0, 1));
+        elapsed.Bind(IsVisibleProperty, new Binding("IsRunning"));
+        var state = Ui.Stack(status, elapsed); state.Spacing = 3; state.VerticalAlignment = VerticalAlignment.Center;
+        var footer = new Grid { Name = "RunFooter", ColumnDefinitions = new("*,Auto"), ColumnSpacing = 20, MinHeight = 42 };
+        footer.Children.Add(state); footer.Children.Add(actions.Place(0, 1));
         var footerFrame = new Border { Child = footer, Padding = new(0, 16, 0, 0), BorderThickness = new(0, 1, 0, 0) };
         Ui.Resource(footerFrame, Border.BorderBrushProperty, "ScLine"); root.Children.Add(footerFrame.Place(2, 0)); Content = root;
         SizeChanged += (_, e) => body.ColumnDefinitions[0].Width = new GridLength(e.NewSize.Width < 1040 ? 300 : 320);
@@ -136,9 +200,17 @@ public sealed class ScriptRunWindow : Window
         Opened += async (_, _) => { if (_initializing) return; _initializing = true; await SafeAsync(ViewModel.InitializeAsync); RebuildParameters(); };
         Closing += (_, e) => { if (ViewModel.IsRunning || ViewModel.IsChangingPolicy) { e.Cancel = true; ViewModel.ShowNotice(L("Остановите скрипт или дождитесь завершения операции перед закрытием.", "Stop the script or wait for the operation to finish before closing.")); } };
         Closed += (_, _) => { _previewTimer.Stop(); ViewModel.PropertyChanged -= VmChanged; ViewModel.Dispose(); };
+        RebuildParameters();
         RenderResults();
         Motion.RevealOnOpen(this);
     }
+    private Task StartAsync(bool bypassOnce = false) => SafeAsync(async () =>
+    {
+        var previous = ViewModel.LastRun;
+        await ViewModel.RunAsync(bypassOnce);
+        if (!ReferenceEquals(previous, ViewModel.LastRun)) _log.Event("script.completed");
+    });
+
     private async Task SafeAsync(Func<Task> action)
     {
         try { await action(); }
@@ -149,7 +221,17 @@ public sealed class ScriptRunWindow : Window
         if (_askAi is not null && e.PropertyName is nameof(ScriptRunViewModel.Error) or nameof(ScriptRunViewModel.LastRun)) _askAi.IsVisible = ViewModel.HasError || ViewModel.LastRun?.Outcome == RunOutcome.Failed;
         if (e.PropertyName is nameof(ScriptRunViewModel.Parameters) or nameof(ScriptRunViewModel.IsLoading)) RebuildParameters();
         if (e.PropertyName == nameof(ScriptRunViewModel.IsRunning)) { if (ViewModel.IsRunning) { _previewCount = -1; _previewTimer.Start(); } else _previewTimer.Stop(); }
-        if (e.PropertyName is nameof(ScriptRunViewModel.IsRunning) or nameof(ScriptRunViewModel.LastRun) or nameof(ScriptRunViewModel.Error)) RenderResults();
+        if (e.PropertyName is nameof(ScriptRunViewModel.IsRunning) or nameof(ScriptRunViewModel.LastRun) or nameof(ScriptRunViewModel.ShowPolicyHint)) RenderResults();
+        if (e.PropertyName == nameof(ScriptRunViewModel.FirstInvalidParameter) && ViewModel.FirstInvalidParameter is { } invalid)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var field = _fields.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Name == "RunParameter" && b.Tag as string == invalid.Name);
+                var input = field?.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.IsEffectivelyVisible && c is TextBox or ComboBox or CheckBox);
+                input?.Focus();
+                field?.BringIntoView();
+            }, DispatcherPriority.Loaded);
+        }
         if (e.PropertyName == nameof(ScriptRunViewModel.LogText)) { _consoleDirty = true; if (_diagnostics.IsExpanded) RenderConsole(); }
     }
     /// <summary>Colour-coded diagnostic log: errors, warnings, the run header and the exit summary stand out from plain output.</summary>
@@ -203,11 +285,11 @@ public sealed class ScriptRunWindow : Window
         }
         if (optional.Children.Count > 0)
         {
-            var expander = SectionExpander(L("Дополнительно", "Advanced"), optional); expander.Name = "RunOptionalParameters";
+            var expander = SectionExpander(ViewModel.OptionalHeader, optional); expander.Name = "RunOptionalParameters";
             expander.Bind(Expander.IsExpandedProperty, new Binding("ShowOptionalParameters") { Mode = BindingMode.TwoWay }); _fields.Children.Add(expander);
         }
-        if (ViewModel.HasNoParameters) _fields.Children.Add(Ui.Text(L("Для этого скрипта параметры не требуются. Можно сразу запускать.", "This script needs no parameters. You can run it right away."), "muted", 12));
-        else if (!ViewModel.CanRun && ViewModel.HasError) _fields.Children.Add(Ui.Text(L("Параметры недоступны. Исправьте ошибку и нажмите «Обновить параметры».", "Parameters are unavailable. Fix the error and click “Refresh parameters”."), "muted", 12));
+        if (ViewModel.HasNoParameters) _fields.Children.Add(Ui.Text(L("У скрипта нет параметров.", "This script has no parameters."), "muted", 12));
+        else if (ViewModel.HasPreparationError) _fields.Children.Add(Ui.Text(L("Не удалось прочитать параметры.", "Could not read the parameters."), "muted", 12));
     }
     private Control ParameterEditor(ScriptParameterViewModel field)
     {
@@ -257,11 +339,11 @@ public sealed class ScriptRunWindow : Window
     private void RenderResults()
     {
         var result = ViewModel.Result; var root = Ui.Stack(); root.Spacing = 14;
-        _results.IsVisible = !(ViewModel.HasError && result.State == RunState.Idle);
+        _results.IsVisible = result.State != RunState.Idle || !(ViewModel.HasError || ViewModel.ShowPolicyHint || ViewModel.IsLoading);
         if (!_results.IsVisible) return;
-        root.Children.Add(Banner(result));
+        if (!ViewModel.ShowPolicyError) root.Children.Add(Banner(result));
         if (ViewModel.IsRunning) root.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, MinHeight = 3 });
-        if (result.Errors.Count > 0) root.Children.Add(ErrorsPanel(result));
+        if (result.Errors.Count > 0 && !ViewModel.ShowPolicyError) root.Children.Add(ErrorsPanel(result));
 
         // "Сохранено: путь" is already shown as a file card.
         var visible = result.Messages.Where(m => !result.Files.Any(f => f.Path.Equals(m.Text, StringComparison.OrdinalIgnoreCase)

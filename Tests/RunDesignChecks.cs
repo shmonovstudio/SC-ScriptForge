@@ -94,6 +94,12 @@ internal static partial class Checks
                 && Named<SelectableTextBlock>(window, "RunErrorText").Text == window.ViewModel.Error && !Named<ContentControl>(window, "RunResults").IsVisible,
                 "the blocked run shows a selectable error and copy action without a ready-to-run banner");
             Check(!File.Exists(marker), "parameter inspection never executes the invalid script");
+            var managedPolicy = new ExecutionPolicyService((_, _, _) => Task.FromResult(
+                """{"Effective":"Restricted","MachinePolicy":"Restricted","UserPolicy":"Undefined"}"""));
+            using var managed = new ScriptRunViewModel(entry, root, policyService: managedPolicy);
+            await managed.InitializeAsync();
+            Check(managed.HasPreparationError && managed.Policy is { IsManaged: true, DisallowsScripts: true },
+                "a syntax error keeps the independently detected organization policy");
             Capture("blocked-syntax-light-1180");
             window.Width = 900; window.Height = 640; Application.Current.RequestedThemeVariant = ThemeVariant.Dark; await Task.Delay(80);
             Check(Named<Border>(window, "RunError").Bounds.Width <= Named<ScrollViewer>(window, "RunResultScroll").Bounds.Width
@@ -104,6 +110,41 @@ internal static partial class Checks
             repository.WriteCode(entry, originalCode); await window.ViewModel.ReloadAsync(); await Task.Delay(80);
             Check(window.ViewModel.CanRun && !window.ViewModel.HasError && !Named<Border>(window, "RunError").IsVisible && window.ViewModel.Parameters.Count == 2,
                 "reloading corrected code clears the error and restores execution and parameters");
+            await managed.ReloadAsync();
+            Check(managed.Parameters.Count == 2 && managed.ShowPolicyHint && managed.CanRecheck
+                && !managed.CanRun && !managed.CanBypassOnce && !managed.CanAllowLocalScripts,
+                "managed Restricted policy keeps parameters visible and only offers a recheck");
+            await managed.RunAsync();
+            await managed.RunAsync(bypassOnce: true);
+            Check(managed.LastRun is null, "managed Restricted policy blocks both launch methods");
+
+            var incompletePolicy = new ExecutionPolicyService((_, _, _) => Task.FromResult("""{"Effective":"Restricted"}"""));
+            using var unknown = new ScriptRunViewModel(entry, root, policyService: incompletePolicy);
+            await unknown.InitializeAsync();
+            Check(unknown.Policy is null && unknown.ShowPolicyHint && unknown.CanRun && !unknown.CanBypassOnce
+                && !unknown.CanAllowLocalScripts, "incomplete policy data allows ordinary launch only");
+
+            if (window.ViewModel.Policy is { IsManaged: false })
+            {
+                var previousProcessPolicy = Environment.GetEnvironmentVariable("PSExecutionPolicyPreference");
+                var restricted = new ScriptRunWindow(entry, root, new RunHistoryStore(root), new DiagnosticLog(root));
+                try
+                {
+                    Environment.SetEnvironmentVariable("PSExecutionPolicyPreference", "Restricted");
+                    restricted.Show();
+                    await restricted.ViewModel.InitializeAsync();
+                    await Task.Delay(80);
+                    Check(restricted.ViewModel.Policy is { IsManaged: false, DisallowsScripts: true }
+                        && restricted.ViewModel.Parameters.Count == 2 && Named<Border>(restricted, "RunPolicyHint").IsEffectivelyVisible
+                        && Named<Button>(restricted, "RunOnce").IsEffectivelyVisible && !Named<Button>(restricted, "RunStart").IsVisible
+                        && !restricted.ViewModel.CanAllowLocalScripts, "local Restricted policy shows a single run action and keeps working parameters");
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable("PSExecutionPolicyPreference", previousProcessPolicy);
+                    restricted.Close();
+                }
+            }
             using (var missing = new ScriptRunViewModel(new ScriptEntry { Name = "Missing script", FilePath = entry.FilePath + ".missing" }, root))
             {
                 await missing.InitializeAsync();
@@ -113,8 +154,9 @@ internal static partial class Checks
 
             File.AppendAllText(entry.FilePath, "\n# Changed after inspection\n");
             await window.ViewModel.RunAsync(); await Task.Delay(80);
-            Check(window.ViewModel.Error.Contains("Скрипт изменился. Обновите параметры") && Named<Border>(window, "RunError").IsEffectivelyVisible,
-                "a rejected launch retains the specific changed-file failure instead of generic advice");
+            Check(window.ViewModel.Error.Contains("Скрипт изменился. Обновите параметры") && Named<Border>(window, "RunError").IsEffectivelyVisible
+                && Named<Button>(window, "RunRecheck").IsEffectivelyVisible && !Named<Button>(window, "RunStart").IsVisible,
+                "a changed script exposes the reason and replaces Run with Refresh parameters");
             await window.ViewModel.ReloadAsync();
             await window.ViewModel.RunAsync(); await Task.Delay(100);
             Check(window.ViewModel.Result.State == SC.ScriptForge.Presentation.RunState.Success && Named<Button>(window, "RunCopyReport").IsVisible, "successful execution still exposes the report action");
@@ -135,6 +177,17 @@ internal static partial class Checks
             window.Width = 1180; window.Height = 840; await Task.Delay(80); Capture("result-dark-1180");
             var secret = new ScriptParameterViewModel(new() { Name = "Password", HasDefault = true, LiteralDefault = "must-not-display" });
             Check(!secret.DefaultSummary.Contains("must-not-display"), "default summaries do not expose secret values");
+            repository.WriteCode(entry, "param([int]$Days = 1)\n");
+            await window.ViewModel.ReloadAsync();
+            var days = window.ViewModel.Parameters.Single();
+            days.UseDefault = false;
+            days.Value = "invalid";
+            window.ViewModel.ShowOptionalParameters = false;
+            await window.ViewModel.RunAsync();
+            await Task.Delay(80);
+            var daysInput = Named<Expander>(window, "RunOptionalParameters").GetVisualDescendants().OfType<TextBox>().Single();
+            Check(days.HasError && window.ViewModel.ShowOptionalParameters && daysInput.IsFocused
+                && !Named<Border>(window, "RunError").IsVisible, "invalid options expand and receive focus with an inline error");
             repository.WriteCode(entry, "throw 'Подробная причина отказа запуска'\n");
             await window.ViewModel.ReloadAsync(); await window.ViewModel.RunAsync(); await Task.Delay(80);
             Check(window.ViewModel.Error.Contains("Подробная причина отказа запуска") && window.ViewModel.Result.State == SC.ScriptForge.Presentation.RunState.Failed

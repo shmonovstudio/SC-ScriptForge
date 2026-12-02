@@ -59,7 +59,7 @@ public sealed class AiReplyView : UserControl
         void Code()
         {
             var value = string.Join('\n',code); code.Clear();
-            var text = new SelectableTextBlock { Text = value, FontFamily = Mono, FontSize = 11, LineHeight = 21, Margin = new(14), TextWrapping = TextWrapping.NoWrap };
+            var text = new SelectableTextBlock { Classes = { "aiCode" }, Text = value, FontFamily = Mono, FontSize = 11, LineHeight = 21, Margin = new(14), TextWrapping = TextWrapping.NoWrap };
             var scroll = new ScrollViewer { Content = text, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden, MaxHeight = 300 };
             var block = new Border { Child = scroll, CornerRadius = new(10), BorderThickness = new(1) };
             Ui.Resource(block,Border.BackgroundProperty,"ScCodeBackground"); Ui.Resource(block,Border.BorderBrushProperty,"ScBorder"); stack.Children.Add(block);

@@ -27,7 +27,13 @@ public sealed partial class AiAssistantView
             var row=new Grid{ColumnDefinitions=new("38,*"),ColumnSpacing=12};var badge=Ui.IconBadge(icon,17);badge.Width=badge.Height=38;row.Children.Add(badge);
             var copy=Ui.Stack(Ui.Text(title,"section",12),Ui.Text(description,"muted",11.5));copy.Spacing=4;row.Children.Add(copy.Place(0,1));button.Content=row;root.Children.Add(button);
         }
-        root.Children.Add(ReferenceUi.Line());root.Children.Add(ReferenceUi.SmallTitle(L("Модель помощника", "Assistant model")));modelButton.HorizontalAlignment=HorizontalAlignment.Stretch;modelButton.HorizontalContentAlignment=HorizontalAlignment.Stretch;root.Children.Add(modelButton);
-        var tip=Ui.Card(Ui.Stack(Ui.Row(Ui.Icon("ai",18),Ui.Text(L("Совет", "Tip"),"accent",12)),Ui.Text(L("Указывайте версию PowerShell и окружение, в котором будет выполняться скрипт — так ответы будут точнее.", "Mention the PowerShell version and the environment where the script will run — the answers will be more accurate."),"muted",12)));Ui.Resource(tip,Border.BackgroundProperty,"ScSelected");root.Children.Add(tip);return root;
+        var tip=Ui.Card(Ui.Stack(Ui.Row(Ui.Icon("ai",18),Ui.Text(L("Совет", "Tip"),"accent",12)),Ui.Text(L("Указывайте версию PowerShell и окружение, в котором будет выполняться скрипт — так ответы будут точнее.", "Mention the PowerShell version and the environment where the script will run — the answers will be more accurate."),"muted",12)));Ui.Resource(tip,Border.BackgroundProperty,"ScSelected");root.Children.Add(tip);
+
+        var modelSection = Ui.Stack(ReferenceUi.SmallTitle(L("Модель помощника", "Assistant model")), modelButton, ReferenceUi.Line());
+        modelSection.Spacing = 14;
+        var sidebar = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 14 };
+        sidebar.Children.Add(modelSection);
+        sidebar.Children.Add(Ui.Scroll(root).Place(1,0));
+        return ReferenceUi.Side(sidebar,26);
     }
 }

@@ -35,11 +35,18 @@ public sealed partial class AiAssistantView : UserControl
         // ── Шапка ──────────────────────────────────────────────────────────
         var reset = Ui.Action(L("Новый диалог", "New conversation"),model.NewConversation,"ghost"); reset.Name = "AiNewConversation"; Bind(reset,IsEnabledProperty,nameof(model.CanGenerate));
         reset.Content = Ui.Row(Ui.Icon("newchat",16),Ui.Text(L("Новый диалог", "New conversation"),"muted",12)); reset.Padding = new(10,8);
-        var modelTitle = Ui.Bound(nameof(model.ModelDisplayName),"section"); modelTitle.FontSize = 12; modelTitle.MaxWidth = 200; modelTitle.TextWrapping = TextWrapping.NoWrap; modelTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+        var modelTitle = Ui.Bound(nameof(model.ModelDisplayName),"section"); modelTitle.FontSize = 12; modelTitle.TextWrapping = TextWrapping.NoWrap; modelTitle.TextTrimming = TextTrimming.CharacterEllipsis;
         var modelState = Ui.Bound(nameof(model.ModelStateLabel),"muted"); modelState.FontSize = 11;
         var modelButton = Ui.Button(L("Модель и настройки", "Model and settings"),settings,"aiModel"); modelButton.Name = "AiModelSettings";
         var modelDot = new Border { Width = 7, Height = 7, CornerRadius = new(4), VerticalAlignment = VerticalAlignment.Center };
-        var modelInfo = Ui.Stack(modelTitle,modelState); modelInfo.Spacing = 2; modelButton.Content = Ui.Row(modelDot,modelInfo,Ui.Icon("sliders",14));
+        var modelInfo = Ui.Stack(modelTitle,modelState); modelInfo.Spacing = 2;
+        var modelContent = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8 };
+        modelContent.Children.Add(modelDot);
+        modelContent.Children.Add(modelInfo.Place(0,1));
+        modelContent.Children.Add(Ui.Icon("sliders",14).Place(0,2));
+        modelButton.Content = modelContent;
+        modelButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+        modelButton.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         Bind(modelButton,IsEnabledProperty,nameof(model.CanGenerate)); ToolTip.SetTip(modelButton,L("Модель, сервер ИИ и производительность", "Model, AI server and performance"));
         var title = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 14, Margin = new(0,0,0,16) };
         var titleBadge = Ui.IconBadge("ai",18); titleBadge.Width = titleBadge.Height = 40; titleBadge.Classes.Add("aiHeroBadge");
@@ -137,7 +144,7 @@ public sealed partial class AiAssistantView : UserControl
         var transcript = new ItemsControl { ItemsSource = model.Turns, ItemTemplate = new FuncDataTemplate<AiChatTurn>((turn,_) => turn is null ? new Border() : new AiReplyView(turn)), HorizontalAlignment = HorizontalAlignment.Stretch };
         var tabs = new TabControl { Name = "AiTabs", Classes = { "aiWorkspace" } };
         // Живой код во время генерации: пользователь видит, что скрипт пишется.
-        var liveCode = new SelectableTextBlock { FontFamily = Mono, FontSize = 11, LineHeight = 19, TextWrapping = TextWrapping.NoWrap, Margin = new(16,10,16,14) };
+        var liveCode = new SelectableTextBlock { Name = "AiLiveCode", Classes = { "aiCode" }, FontFamily = Mono, FontSize = 11, LineHeight = 19, TextWrapping = TextWrapping.NoWrap, Margin = new(16,10,16,14) };
         var liveTitle = Ui.Row(Ui.Icon("terminal",14),Ui.Text(L("Пишу код…", "Writing code…"),"accent",11));
         var liveStack = Ui.Stack(liveTitle,liveCode); liveStack.Spacing = 0; liveTitle.Margin = new(16,12,16,0);
         var live = new Border { Child = liveStack, CornerRadius = new(12), BorderThickness = new(1), Margin = new(44,0,0,18), MaxHeight = 260, ClipToBounds = true, IsVisible = false };
@@ -175,14 +182,14 @@ public sealed partial class AiAssistantView : UserControl
         var openCode = Ui.Action(L("Открыть код", "Open code"),() => tabs.SelectedIndex = 2); openCode.Name = "AiOpenCode"; openCode.Content = Ui.Row(Ui.Icon("eye",14),Ui.Text(L("Открыть код", "Open code")));
         async Task SaveScript()
         {
-            if (model.NewScript is not { } script) return;
+            if (!model.CanSaveNewScript || model.NewScript is not { } script) return;
             var categories = model.Library.Categories.Where(c => c != "Все категории").ToArray();
             var values = await Dialogs.MetadataAsync(owner,categories,null,new(script.Title,model.Library.Category is { } current && categories.Contains(current) ? current : categories.FirstOrDefault() ?? "Other",script.Summary,"",script.Tags,false,"Draft"));
             if (values is not null) await model.SaveNewScriptAsync(script,values.Name,values.Category,values.Description,values.Tags);
         }
         var saveScript = Ui.Button(L("Сохранить в библиотеку", "Save to library"),SaveScript,"primary"); saveScript.Name = "AiSaveScript"; saveScript.Content = Ui.Row(Ui.Icon("save",14),Ui.Text(L("Сохранить в библиотеку", "Save to library"))); Bind(saveScript,IsEnabledProperty,nameof(model.CanSaveNewScript));
         var scriptActions = Ui.Row(openCode,saveScript);
-        var scriptHint = Ui.Text(L("Нужно что-то поменять? Просто напишите, например: «добавь параметр для пути».", "Need to change something? Just type, for example: “add a path parameter”."),"muted",11);
+        var scriptHint = Ui.Text("","muted",11);
         var scriptGrid = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 14, RowDefinitions = new("Auto,Auto,Auto"), RowSpacing = 10 };
         var scriptText = Ui.Stack(scriptTitle,scriptSummary,scriptCheck); scriptText.Spacing = 4;
         scriptGrid.Children.Add(Ui.IconBadge("script",16)); scriptGrid.Children.Add(scriptText.Place(0,1)); scriptGrid.Children.Add(scriptActions.Place(1,1)); scriptGrid.Children.Add(scriptHint.Place(2,1));
@@ -214,7 +221,7 @@ public sealed partial class AiAssistantView : UserControl
         var diffTop = new Border { Child = diffHeading, BorderThickness = new(0,0,0,1) }; Ui.Resource(diffTop,Border.BorderBrushProperty,"ScBorder");
         var diffGrid = new Grid { RowDefinitions = new("Auto,*") }; diffGrid.Children.Add(diffTop); diffGrid.Children.Add(diffScroll.Place(1,0));
         var diffPane = new Border { Child = diffGrid, CornerRadius = new(14), BorderThickness = new(1), Margin = new(0,12,0,0), ClipToBounds = true }; Ui.Resource(diffPane,Border.BackgroundProperty,"ScCodeBackground"); Ui.Resource(diffPane,Border.BorderBrushProperty,"ScBorder");
-        var draft = new SelectableTextBlock { Name = "AiDraft", FontFamily = Mono, FontSize = 12, LineHeight = 22, Margin = new(20), TextWrapping = TextWrapping.NoWrap }; Bind(draft,TextBlock.TextProperty,nameof(model.Draft));
+        var draft = new SelectableTextBlock { Name = "AiDraft", Classes = { "aiCode" }, FontFamily = Mono, FontSize = 12, LineHeight = 22, Margin = new(20), TextWrapping = TextWrapping.NoWrap }; Bind(draft,TextBlock.TextProperty,nameof(model.Draft));
         var copyCode = Ui.Button(L("Копировать код", "Copy code"),async () => { if (owner.Clipboard is { } clipboard) await clipboard.SetTextAsync(model.Draft); },"ghost"); copyCode.Content = Ui.Row(Ui.Icon("copy",14),Ui.Text(L("Копировать", "Copy"),"muted",12));
         var codeTitle = Ui.Text("","section",12); codeTitle.TextTrimming = TextTrimming.CharacterEllipsis; codeTitle.TextWrapping = TextWrapping.NoWrap;
         var codeHeading = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 14, Margin = new(18,8,8,8) }; codeHeading.Children.Add(codeTitle); codeHeading.Children.Add(copyCode.Place(0,1));
@@ -232,7 +239,7 @@ public sealed partial class AiAssistantView : UserControl
         var validation = Ui.Bound(nameof(model.Validation),"muted"); validation.Name = "AiReviewValidation"; validation.FontSize = 12;
         var back = Ui.Action(L("К диалогу", "Back to conversation"),() => tabs.SelectedIndex = 0,"ghost"); back.Content = Ui.Row(Ui.Icon("arrowright",14),Ui.Text(L("К диалогу", "Back to conversation"),"muted",12)); ((Control)((StackPanel)back.Content).Children[0]).RenderTransform = new RotateTransform(180);
         var apply = Ui.Button(L("Сохранить изменения", "Save changes"),SaveProposal,"primary"); apply.Name = "AiApply"; apply.Content = Ui.Row(Ui.Icon("save",14),Ui.Text(L("Сохранить изменения", "Save changes"))); Bind(apply,IsEnabledProperty,nameof(model.CanApply));
-        var saveFromCode = Ui.Button(L("Сохранить в библиотеку", "Save to library"),SaveScript,"primary"); saveFromCode.Content = Ui.Row(Ui.Icon("save",14),Ui.Text(L("Сохранить в библиотеку", "Save to library"))); Bind(saveFromCode,IsEnabledProperty,nameof(model.CanSaveNewScript));
+        var saveFromCode = Ui.Button(L("Сохранить в библиотеку", "Save to library"),SaveScript,"primary"); saveFromCode.Name = "AiSaveFromCode"; saveFromCode.Content = Ui.Row(Ui.Icon("save",14),Ui.Text(L("Сохранить в библиотеку", "Save to library"))); Bind(saveFromCode,IsEnabledProperty,nameof(model.CanSaveNewScript));
         var actionSlot = new Grid(); actionSlot.Children.Add(apply); actionSlot.Children.Add(saveFromCode);
         var validationRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 8 }; validationRow.Children.Add(validationIcon); validationRow.Children.Add(validation.Place(0,1));
         var reviewTools = new Grid { RowDefinitions = new("Auto,Auto"), ColumnDefinitions = new("*,Auto"), RowSpacing = 10, ColumnSpacing = 14 };
@@ -241,7 +248,7 @@ public sealed partial class AiAssistantView : UserControl
         var reviewPanel = new Border { Child = reviewTools, Margin = new(0,12,0,0) };
         var workspace = new Grid { RowDefinitions = new("*,Auto") }; workspace.Children.Add(tabs); workspace.Children.Add(reviewPanel.Place(1,0));
         var center = new Grid { RowDefinitions = new("*,Auto"), MaxWidth = 960, HorizontalAlignment = HorizontalAlignment.Stretch }; center.Children.Add(workspace); center.Children.Add(composerGroup.Place(1,0));
-        var left = new Grid { RowDefinitions = new("Auto,*"), Margin = new(30,34,28,20) }; left.Children.Add(title); left.Children.Add(center.Place(1,0)); var root = new Grid { ColumnDefinitions = new("*,340") }; var sidebar = ReferenceUi.Side(Ui.Scroll(ContextSidebar(owner,model,modelButton,query)),26); root.Children.Add(left); root.Children.Add(sidebar.Place(0,1)); Content = root;
+        var left = new Grid { RowDefinitions = new("Auto,*"), Margin = new(30,34,28,20) }; left.Children.Add(title); left.Children.Add(center.Place(1,0)); var root = new Grid { ColumnDefinitions = new("*,340") }; var sidebar = ContextSidebar(owner,model,modelButton,query); root.Children.Add(left); root.Children.Add(sidebar.Place(0,1)); Content = root;
 
         void LayoutMode()
         {
@@ -281,8 +288,11 @@ public sealed partial class AiAssistantView : UserControl
                 case nameof(model.NewScript):
                     if (model.NewScript is { } script)
                     {
-                        scriptTitle.Text = L("Скрипт готов: ", "Script ready: ") + script.Title; scriptSummary.Text = script.Summary; scriptSummary.IsVisible = script.Summary.Length > 0;
-                        scriptCheck.Text = script.SyntaxValid ? L("✓ Синтаксис проверен PowerShell Parser", "✓ Syntax checked by PowerShell Parser") : L("⚠ Parser нашёл ошибки — посмотрите код перед сохранением", "⚠ Parser found errors — review the code before saving");
+                        scriptTitle.Text = script.Title; scriptSummary.Text = script.Summary; scriptSummary.IsVisible = script.Summary.Length > 0;
+                        scriptCheck.Text = script.SyntaxValid ? L("✓ Синтаксис проверен PowerShell Parser", "✓ Syntax checked by PowerShell Parser") : L("⚠ Ошибки синтаксиса. Сохранение недоступно.", "⚠ Syntax errors. Saving is disabled.");
+                        scriptHint.Text = script.SyntaxValid
+                            ? L("Нужно что-то поменять? Просто напишите, например: «добавь параметр для пути».", "Need to change something? Just type, for example: “add a path parameter”.")
+                            : L("Откройте код, чтобы посмотреть ошибки, или напишите «исправь ошибки».", "Open the code to see the errors or type “fix the errors”.");
                         Follow();
                     }
                     else if (tabs.SelectedIndex == 2 && !model.HasProposal) tabs.SelectedIndex = 0;
