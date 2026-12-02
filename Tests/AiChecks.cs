@@ -30,6 +30,17 @@ internal static partial class Checks
         param([string]$Format = 'yyyy-MM-dd')
         Get-Date -Format $Format
         """;
+    private const string BrokenSyntaxScript = """
+        <#
+        .SYNOPSIS
+            Показывает текущую дату.
+        .PARAMETER Format
+            Формат даты, например yyyy-MM-dd.
+        #>
+        [CmdletBinding()]
+        param([string]$Format = 'yyyy-MM-dd')
+        Get-Date -Format $Format)
+        """;
 
     private static async Task AiPublishedAsync()
     {
@@ -103,7 +114,7 @@ internal static partial class Checks
         var brokenContext = await service.ContextAsync(brokenEntry);
         var fixRequest = await service.RequestAsync(fixTask,brokenContext,brokenContext.Choices[0],0,0,"","",null,512,[],default);
         Check(brokenContext.Inspection.Errors.Length > 0 && fixRequest.Messages.Last().Content.Contains("PowerShell Parser нашёл") && fixRequest.JsonSchema!.Contains("minLength"),"fix request shows Parser errors to the model and requires corrected code");
-        var invalidDraft = await service.DraftAsync(new("", BrokenHelpScript, "Дата", "Показывает дату", "", ["дата"]), default);
+        var invalidDraft = await service.DraftAsync(new("", BrokenSyntaxScript, "Дата", "Показывает дату", "", ["дата"]), default);
         var entryCount = repository.LoadAll().Count;
         var blocked = 0;
         foreach (var draft in new[] { invalidDraft, invalidDraft with { SyntaxValid = true } })
@@ -112,7 +123,7 @@ internal static partial class Checks
             catch (InvalidOperationException) { blocked++; }
         }
         Check(!invalidDraft.SyntaxValid && blocked == 2 && repository.LoadAll().Count == entryCount,
-            "malformed help blocks prevent creating a library entry even when a caller claims syntax passed");
+            "syntax errors prevent creating a library entry even when a caller claims syntax passed");
         var metadata = await service.ProposeAsync(AiTaskDefinition.All.First(t => t.Id == "tags"),context,function,0,0,new("Название и теги","","Переименованный ИИ пример","","",["powershell","пример"]),default);
         var id = changed.Id; var history = repository.GetVersions(changed).Count; changed = await service.ApplyAsync(metadata!);
         Check(changed.Id == id && changed.Name == "Переименованный ИИ пример" && repository.GetVersions(changed).Count >= history && changed.Tags.Contains("пример"),"reviewed metadata rename preserves stable ID and history");
@@ -277,7 +288,14 @@ internal static partial class Checks
         Check(created is not null && ScriptRepository.ReadCode(created.FilePath).Contains("ComputerName") && !vm.HasNewScript && library.Entries.Any(e=>e.Id==created.Id),"saving the draft creates a library script without running it");
 
         vm.NewConversation();
-        var brokenReply = new AiResult("Скрипт выводит текущую дату.", BrokenHelpScript, "Дата", "Показывает дату", "", ["дата"]);
+        runtime.Response = JsonSerializer.Serialize(new AiResult("Скрипт выводит текущую дату.", BrokenHelpScript, "Дата", "Показывает дату", "", ["дата"]));
+        before = runtime.Requests;
+        vm.Instruction = "Напиши скрипт, который выводит текущую дату";
+        await vm.GenerateAsync();
+        Check(runtime.Requests == before + 1 && vm.NewScript is { IsValid: true } && vm.NewScript.Code.StartsWith("<#\r\n.SYNOPSIS"),
+            "the \"#<#\" help opener that small models keep writing is corrected without spending repair requests");
+        vm.NewConversation();
+        var brokenReply = new AiResult("Скрипт выводит текущую дату.", BrokenSyntaxScript, "Дата", "Показывает дату", "", ["дата"]);
         runtime.Response = JsonSerializer.Serialize(brokenReply);
         before = runtime.Requests;
         vm.Instruction = "Напиши скрипт, который выводит текущую дату";
@@ -285,7 +303,7 @@ internal static partial class Checks
         Check(runtime.Requests == before + 3 && vm.NewScript is { SyntaxValid: false } && !vm.CanSaveNewScript
             && vm.Turns.Last().Completion.Contains("Сохранение недоступно") && !Named<Button>(window,"AiSaveScript").IsEnabled
             && runtime.LastRequest!.Messages.Last().Content.Contains("Ошибки Parser"),
-            "a malformed help block is retried and stays visibly blocked in the conversation if all attempts fail");
+            "a syntax error is retried and stays visibly blocked in the conversation if all attempts fail");
         Click(Named<Button>(window,"AiOpenCode")); await Task.Delay(100);
         var saveFromCode = Named<Button>(window,"AiSaveFromCode");
         Check(saveFromCode.IsEffectivelyVisible && !saveFromCode.IsEnabled && vm.Validation.Contains("Строка"),
@@ -296,7 +314,7 @@ internal static partial class Checks
 
         Named<TabControl>(window,"AiTabs").SelectedIndex = 0;
         runtime.Responses.Enqueue(JsonSerializer.Serialize(brokenReply));
-        runtime.Response = JsonSerializer.Serialize(brokenReply with { Replacement = BrokenHelpScript[1..] });
+        runtime.Response = JsonSerializer.Serialize(brokenReply with { Replacement = BrokenSyntaxScript.Replace("-Format $Format)", "-Format $Format") });
         before = runtime.Requests;
         vm.Instruction = "Исправь ошибки";
         await vm.GenerateAsync();

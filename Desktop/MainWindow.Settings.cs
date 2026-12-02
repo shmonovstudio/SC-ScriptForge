@@ -62,6 +62,8 @@ public sealed partial class MainWindow
         page.Children.Add(Section("history",L("Данные и резервные копии", "Data and backups"),L("Версии, история запусков и восстановление", "Versions, run history and recovery"),
             Setting(L("Резервная копия библиотеки", "Library backup"),L("Скрипты и метаданные в ZIP-архиве", "Scripts and metadata in a ZIP archive"),Command(L("Создать копию…", "Create backup…"),BackupAsync)),
             Setting(L("Удалённые скрипты", "Deleted scripts"),L("Восстановление из локальной корзины", "Restore from the local trash"),Ui.Action(L("Открыть корзину", "Open trash"),()=>Navigate("trash")))));
+        page.Children.Add(Section("refresh",L("Обновления", "Updates"),L("Новые версии с GitHub без повторной загрузки моделей ИИ", "New versions from GitHub without downloading AI models again"),
+            Setting(L($"Версия {AppVersion}", $"Version {AppVersion}"),L("Обновляется только приложение; Data и модели ИИ остаются на месте", "Only the app is updated; Data and AI models stay in place"),Command(L("Проверить обновления", "Check for updates"),CheckUpdatesAsync))));
         page.Children.Add(Section("ai",L("Настройки ИИ-помощника", "AI assistant settings"),L("Параметры интеллектуального помощника", "Intelligent assistant options"),
             Setting(L("Модель помощника", "Assistant model"),_ai.ModelLabel,Command(L("Модель и настройки…", "Model and settings…"),ShowAiSettingsAsync)),
             Ui.Text(_ai.IsExternal?L("Запросы отправляются на настроенный вами сервер модели.", "Requests are sent to the model server you configured."):L("Встроенная модель обрабатывает запросы локально на компьютере.", "The built-in model processes requests locally on this computer."),"muted",11.5)));

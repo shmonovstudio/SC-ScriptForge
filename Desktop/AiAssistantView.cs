@@ -258,7 +258,7 @@ public sealed partial class AiAssistantView : UserControl
             composerGroup.IsVisible = index == 0;
             reviewPanel.IsVisible = index == 1 && model.HasProposal || index == 2 && (model.HasNewScript || model.HasProposal);
             apply.IsVisible = model.HasProposal && index != 0; saveFromCode.IsVisible = !apply.IsVisible && model.HasNewScript;
-            var valid = model.Proposal?.IsValid ?? model.NewScript?.SyntaxValid ?? true;
+            var valid = model.Proposal?.IsValid ?? model.NewScript?.IsValid ?? true;
             var icon = Ui.Icon(valid ? "ok" : "warning",15); Ui.Resource(icon,Lucide.Avalonia.LucideIcon.ForegroundProperty,valid ? "ScAccentText" : "ScDanger"); validationIcon.Content = icon;
             codeTitle.Text = model.NewScript is { } script ? script.Title + ".ps1" : model.Proposal is { } proposal ? L("Предложенный фрагмент · ", "Proposed excerpt · ") + Path.GetFileName(proposal.Snapshot.Path) : L("Код", "Code");
         }
@@ -289,8 +289,8 @@ public sealed partial class AiAssistantView : UserControl
                     if (model.NewScript is { } script)
                     {
                         scriptTitle.Text = script.Title; scriptSummary.Text = script.Summary; scriptSummary.IsVisible = script.Summary.Length > 0;
-                        scriptCheck.Text = script.SyntaxValid ? L("✓ Синтаксис проверен PowerShell Parser", "✓ Syntax checked by PowerShell Parser") : L("⚠ Ошибки синтаксиса. Сохранение недоступно.", "⚠ Syntax errors. Saving is disabled.");
-                        scriptHint.Text = script.SyntaxValid
+                        scriptCheck.Text = script.IsValid ? L("✓ Синтаксис, команды и свойства проверены", "✓ Syntax, commands and properties checked") : !script.SyntaxValid ? L("⚠ Ошибки синтаксиса. Сохранение недоступно.", "⚠ Syntax errors. Saving is disabled.") : L("⚠ Несуществующие команды или свойства. Сохранение недоступно.", "⚠ Non-existent commands or properties. Saving is disabled.");
+                        scriptHint.Text = script.IsValid
                             ? L("Нужно что-то поменять? Просто напишите, например: «добавь параметр для пути».", "Need to change something? Just type, for example: “add a path parameter”.")
                             : L("Откройте код, чтобы посмотреть ошибки, или напишите «исправь ошибки».", "Open the code to see the errors or type “fix the errors”.");
                         Follow();
