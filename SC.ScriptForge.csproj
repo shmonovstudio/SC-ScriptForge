@@ -30,7 +30,7 @@
     <ProjectReference Include="SC.AICore\SC.AICore.csproj" />
     <Compile Include="Desktop\**\*.cs" />
     <Compile Include="ViewModels\*.cs" />
-    <Compile Include="Services\AiSettingsStore.cs;Services\ScriptAiService.cs;Services\AiIntentRouter.cs;Services\AiReference.cs" />
+    <Compile Include="Services\AiSettingsStore.cs;Services\ScriptAiService.cs;Services\AiIntentRouter.cs;Services\AiReference.cs;Services\AppUpdateService.cs" />
     <Compile Include="Presentation\RunResultPresentation.cs" />
     <AvaloniaResource Include="Assets\Fonts\**\*.ttf;Assets\Brand\sc-scriptforge.ico;Assets\Brand\sc-scriptforge-mark-preview.png" />
     <None Update="Assets\Fonts\Manrope\OFL.txt" CopyToPublishDirectory="PreserveNewest" TargetPath="Licenses\Manrope-OFL.txt" />

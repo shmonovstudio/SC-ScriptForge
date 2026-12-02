@@ -51,7 +51,8 @@ internal static partial class Checks
         var aiDownload = args.Contains("--ai-download-only") || args.Contains("--ai-download-live");
         var aiPublished = args.Contains("--ai-published");
         var aiLive = args.Contains("--ai-live");
-        var uiOnly = args.Contains("--ui-only") || motionOnly || referenceDesign || studioDesign || nativeOnly || aiOnly || aiInstall || aiDownload || aiPublished || libraryOnly || resultLayoutOnly || aiRepair || runCloseOnly || runDesignOnly;
+        var updateOnly = args.Contains("--update-only");
+        var uiOnly = args.Contains("--ui-only") || motionOnly || referenceDesign || studioDesign || nativeOnly || aiOnly || aiInstall || aiDownload || aiPublished || libraryOnly || resultLayoutOnly || aiRepair || runCloseOnly || runDesignOnly || updateOnly;
         _root = Path.Combine(workspace, "artifacts", studioDesign ? "studio-design-validation" : args.Contains("--icons") ? nativeOnly ? "icons-validation/native" : aiOnly ? "icons-ai-validation" : "icons-validation" : args.Contains("--ai-design") ? "ai-design-validation" : aiPublished ? "ai-publish-validation" : aiInstall ? "ai-install-validation" : aiOnly ? "ai-validation" : args.Contains("--regression") ? "ai-regression" : nativeOnly ? "library-validation/native" : uiOnly ? "library-validation" : "avalonia-validation"); Directory.CreateDirectory(_root);
         if (referenceDesign) { _root = Path.Combine(workspace, "artifacts", "reference-design", nativeOnly ? "native" : "headless"); Directory.CreateDirectory(_root); }
         if (motionOnly) { _root = Path.Combine(workspace,"artifacts","motion-validation"); Directory.CreateDirectory(_root); }
@@ -60,6 +61,7 @@ internal static partial class Checks
         if (runCloseOnly) { _root = Path.Combine(workspace,"artifacts","run-close-validation",nativeOnly ? "native" : "headless"); Directory.CreateDirectory(_root); }
         if (runDesignOnly) { _root = Path.Combine(workspace,"artifacts","run-window-design",nativeOnly ? "native" : "headless"); Directory.CreateDirectory(_root); }
         if (aiDownload) { _root = Path.Combine(workspace,"artifacts","ai-download-validation"); Directory.CreateDirectory(_root); }
+        if (updateOnly) { _root = Path.Combine(workspace,"artifacts","update-validation"); Directory.CreateDirectory(_root); }
         _worker = Path.Combine(workspace, "bin", "Release", "net10.0-windows", "SC.ScriptForge.exe");
         // A first start picks the interface language from Windows; the checks expect the Russian default on any CI image.
         System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
@@ -81,8 +83,10 @@ internal static partial class Checks
                     await Group("worker isolation", WorkerAsync);
                     await Group("PowerShell", ScriptsAsync);
                     await Group("AI runtime repairs", AiRepairAsync);
+                    await Group("app updates", AppUpdateAsync);
                 }
-                if (aiDownload) { await Group("AI downloads", AiDownloadAsync); if (args.Contains("--ai-download-live")) await Group("AI activation on CPU and GPU", AiDownloadLiveAsync); }
+                if (updateOnly) await Group("app updates", AppUpdateAsync);
+                else if (aiDownload) { await Group("AI downloads", AiDownloadAsync); await Group("app updates", AppUpdateAsync); if (args.Contains("--ai-download-live")) await Group("AI activation on CPU and GPU", AiDownloadLiveAsync); }
                 else if (runDesignOnly) await Group("run window design", () => RunDesignAsync(nativeOnly));
                 else if (runCloseOnly) await Group("closing script windows", () => RunCloseAsync(nativeOnly));
                 else if (aiRepair) { await Group("AI runtime repairs", AiRepairAsync); if (aiRepairLive) await Group("live AI repair", AiRepairLiveAsync); }
