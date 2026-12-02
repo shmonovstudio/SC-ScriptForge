@@ -10,7 +10,7 @@ public sealed class ComputerViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _cancellation;
     private InventorySnapshot? _snapshot;
     private bool _busy;
-    private string _message = "Обновите характеристики компьютера";
+    private string _message = L("Обновите характеристики компьютера", "Refresh the computer specifications");
     public ComputerViewModel(ComputerInventory inventory)
     {
         _inventory = inventory;
@@ -25,14 +25,14 @@ public sealed class ComputerViewModel : ObservableObject, IDisposable
     public async Task RefreshAsync()
     {
         if (IsBusy) return;
-        _cancellation = new(); IsBusy = true; Message = "Получаем данные из Windows…";
+        _cancellation = new(); IsBusy = true; Message = L("Получаем данные из Windows…", "Getting data from Windows…");
         try
         {
             Snapshot = await _inventory.RefreshAsync(_cancellation.Token);
             var failed = Snapshot.Categories.Count(c => c.Error is not null || c.Records.Any(r => r.Fields.Any(f => f.Status is DataStatus.Error or DataStatus.AccessDenied or DataStatus.Unsupported)));
-            Message = $"Обновлено в {Snapshot.CapturedAt.LocalDateTime:HH:mm:ss}" + (failed > 0 ? $" · часть источников недоступна ({failed})" : " · данные получены");
+            Message = L($"Обновлено в {Snapshot.CapturedAt.LocalDateTime:HH:mm:ss}", $"Updated at {Snapshot.CapturedAt.LocalDateTime:HH:mm:ss}") + (failed > 0 ? L($" · часть источников недоступна ({failed})", $" · some sources are unavailable ({failed})") : L(" · данные получены", " · data received"));
         }
-        catch (OperationCanceledException) { Message = "Обновление отменено · предыдущие данные сохранены"; }
+        catch (OperationCanceledException) { Message = L("Обновление отменено · предыдущие данные сохранены", "Refresh cancelled · previous data kept"); }
         finally { IsBusy = false; _cancellation.Dispose(); _cancellation = null; }
     }
     public InventoryField? Find(string category, string key) => Snapshot?.Categories.FirstOrDefault(c => c.Id == category)?.Records.SelectMany(r => r.Fields).FirstOrDefault(f => f.Key == key);

@@ -19,7 +19,7 @@ public sealed class ScriptCodeView : UserControl
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private readonly string _path;
     private readonly ContentControl _content = new();
-    private readonly TextBlock _summary = Ui.Text("Читаем файл…", "muted", 12);
+    private readonly TextBlock _summary = Ui.Text(L("Читаем файл…", "Reading the file…"), "muted", 12);
     private readonly Button _copy;
     private CancellationTokenSource? _reading;
     private string? _code;
@@ -28,7 +28,7 @@ public sealed class ScriptCodeView : UserControl
     public ScriptCodeView(string path)
     {
         _path = path; Name = "SourcePreview";
-        _copy = Ui.Button("Копировать код", async () =>
+        _copy = Ui.Button(L("Копировать код", "Copy code"), async () =>
         {
             if (_code is not null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(_code);
         }, "ghost");
@@ -59,16 +59,16 @@ public sealed class ScriptCodeView : UserControl
             _code = lines.Length > MaximumLines ? string.Join('\n', lines.Take(MaximumLines)) : source;
             ShowCode(_code);
             var lineCount = Math.Min(lines.Length, MaximumLines);
-            _summary.Text = _truncated ? $"Фрагмент · {lineCount} строк · полный файл в редакторе" : $"PowerShell · {lineCount} строк";
-            _copy.Content = _truncated ? "Копировать фрагмент" : "Копировать код";
-            Avalonia.Automation.AutomationProperties.SetName(_copy, _truncated ? "Копировать фрагмент" : "Копировать код");
+            _summary.Text = _truncated ? L($"Фрагмент · {lineCount} строк · полный файл в редакторе", $"Excerpt · {lineCount} lines · full file in the editor") : L($"PowerShell · {lineCount} строк", $"PowerShell · {lineCount} lines");
+            _copy.Content = _truncated ? L("Копировать фрагмент", "Copy excerpt") : L("Копировать код", "Copy code");
+            Avalonia.Automation.AutomationProperties.SetName(_copy, _truncated ? L("Копировать фрагмент", "Copy excerpt") : L("Копировать код", "Copy code"));
             _copy.IsEnabled = true;
         }
         catch (OperationCanceledException) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            _summary.Text = "Не удалось прочитать файл";
-            _content.Content = Ui.Text("Файл недоступен. Обновите библиотеку или откройте другой скрипт.", "muted", 12).Margin(20);
+            _summary.Text = L("Не удалось прочитать файл", "Could not read the file");
+            _content.Content = Ui.Text(L("Файл недоступен. Обновите библиотеку или откройте другой скрипт.", "The file is unavailable. Refresh the library or open another script."), "muted", 12).Margin(20);
         }
         finally { if (ReferenceEquals(_reading, cancellation)) _reading = null; }
     }

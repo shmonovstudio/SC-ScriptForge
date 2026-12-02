@@ -9,4 +9,5 @@
 
  </ItemGroup>
  <Import Project="..\Build\BundledScripts.props" />
+ <ItemGroup><Using Include="SC.ScriptForge.Services.LibraryLocalization" Static="true" /></ItemGroup>
 </Project>

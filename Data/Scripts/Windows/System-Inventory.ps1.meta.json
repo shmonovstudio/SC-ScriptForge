@@ -10,7 +10,18 @@
     "inventory",
     "cim"
   ],
-  "Translations": {},
+  "Translations": {
+    "ru": {
+      "Name": "System Inventory",
+      "Description": "Скрипт для инвентаризации системных ресурсов (ОС, аппаратное обеспечение, диски, мониторы).",
+      "Notes": "Подходит как база для более красивой инвентаризации в CSV или HTML."
+    },
+    "en": {
+      "Name": "System Inventory",
+      "Description": "A script for inventorying system resources (OS, hardware, disks, monitors).",
+      "Notes": "Suitable as a base for a nicer CSV or HTML inventory."
+    }
+  },
   "Favorite": false,
   "Created": "2026-10-20T12:00:00",
   "Updated": "2026-10-25T18:15:19.0419809+03:00"

@@ -25,7 +25,7 @@ public sealed class AiSettingsStore(string dataRoot)
     }
     public void RememberInstallationFolder(string folder)
     {
-        if (string.IsNullOrWhiteSpace(folder)) throw new ArgumentException("Выберите папку установки.");
+        if (string.IsNullOrWhiteSpace(folder)) throw new ArgumentException(L("Выберите папку установки.", "Choose an installation folder."));
         var temporary = _folderPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try { File.WriteAllText(temporary, JsonSerializer.Serialize(Path.GetFullPath(folder))); File.Move(temporary, _folderPath, true); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }

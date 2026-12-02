@@ -16,9 +16,9 @@ public sealed class AiInstaller
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows() || System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64)
-            throw new PlatformNotSupportedException("Готовые движки рассчитаны на Windows x64. Для другой системы выберите свой сервер ИИ.");
-        if (string.IsNullOrWhiteSpace(folder)) throw new ArgumentException("Выберите папку для движка и моделей.");
-        if (Path.GetFileName(model.FileName) != model.FileName) throw new ArgumentException("Некорректное имя файла модели.");
+            throw new PlatformNotSupportedException(L("Готовые движки рассчитаны на Windows x64. Для другой системы выберите свой сервер ИИ.", "The prebuilt engines target Windows x64. On another system, choose your own AI server."));
+        if (string.IsNullOrWhiteSpace(folder)) throw new ArgumentException(L("Выберите папку для движка и моделей.", "Choose a folder for the engine and models."));
+        if (Path.GetFileName(model.FileName) != model.FileName) throw new ArgumentException(L("Некорректное имя файла модели.", "Invalid model file name."));
         folder = Path.GetFullPath(folder); Directory.CreateDirectory(folder);
         var package = AiCatalog.Runtime(backend);
         // Different builds never mix their DLLs, including when switching CPU ↔ Vulkan.
@@ -29,11 +29,11 @@ public sealed class AiInstaller
         long Remaining(string path, long bytes, string hash) => File.Exists(path) ? 0 : Math.Max(0, bytes - (File.Exists(PartialPath(path, hash)) ? new FileInfo(PartialPath(path, hash)).Length : 0));
         var needed = Remaining(zip, package.Bytes, package.Sha256) + Remaining(modelPath, model.Bytes, model.Sha256) + 512L * 1024 * 1024;
         var drive = new DriveInfo(Path.GetPathRoot(folder)!);
-        if (drive.IsReady && drive.AvailableFreeSpace < needed) throw new IOException($"Недостаточно места. Освободите минимум {AiHardwareProfile.FormatBytes(needed)} на диске установки.");
-        await DownloadAsync(package.Url, zip, package.Bytes, package.Sha256, "Движок · " + package.Id, progress, cancellationToken);
+        if (drive.IsReady && drive.AvailableFreeSpace < needed) throw new IOException(L($"Недостаточно места. Освободите минимум {AiHardwareProfile.FormatBytes(needed)} на диске установки.", $"Not enough space. Free at least {AiHardwareProfile.FormatBytes(needed)} on the installation drive."));
+        await DownloadAsync(package.Url, zip, package.Bytes, package.Sha256, L("Движок · ", "Engine · ") + package.Id, progress, cancellationToken);
         using (var archive = ZipFile.OpenRead(zip))
         {
-            if (archive.Entries.Sum(e => e.Length) > 512_000_000) throw new InvalidDataException("Архив движка превышает допустимый размер.");
+            if (archive.Entries.Sum(e => e.Length) > 512_000_000) throw new InvalidDataException(L("Архив движка превышает допустимый размер.", "The engine archive exceeds the allowed size."));
             foreach (var entry in archive.Entries)
             {
                 cancellationToken.ThrowIfCancellationRequested(); var name = Path.GetFileName(entry.FullName);
@@ -41,18 +41,18 @@ public sealed class AiInstaller
                     entry.ExtractToFile(Path.Combine(runtime, name), true);
             }
         }
-        if (!File.Exists(Path.Combine(runtime, "llama-server.exe"))) throw new InvalidDataException("В архиве нет llama-server.exe.");
+        if (!File.Exists(Path.Combine(runtime, "llama-server.exe"))) throw new InvalidDataException(L("В архиве нет llama-server.exe.", "The archive does not contain llama-server.exe."));
         await DownloadAsync(model.Url, modelPath, model.Bytes, model.Sha256, model.Name, progress, cancellationToken);
         _ = await Task.Run(() => GgufMetadata.Read(modelPath), cancellationToken);
         void License(string name, string destination)
         {
             if (File.Exists(destination)) return;
-            using var source = typeof(AiInstaller).Assembly.GetManifestResourceStream("ShmonovStudio.AI.Licenses." + name) ?? throw new IOException("Лицензия отсутствует в сборке.");
+            using var source = typeof(AiInstaller).Assembly.GetManifestResourceStream("ShmonovStudio.AI.Licenses." + name) ?? throw new IOException(L("Лицензия отсутствует в сборке.", "The license is missing from the build."));
             using var target = new FileStream(destination, FileMode.CreateNew); source.CopyTo(target);
         }
         License("llama.cpp-MIT.txt", Path.Combine(runtime, "LICENSE-llama.cpp.txt"));
         License("Qwen-Apache-2.0.txt", Path.Combine(models, "LICENSE-Qwen.txt"));
-        progress?.Report(new("Файлы скачаны и проверены", 100));
+        progress?.Report(new(L("Файлы скачаны и проверены", "Files downloaded and verified"), 100));
         return new() { RuntimePath = Path.Combine(runtime, "llama-server.exe"), ModelPath = modelPath, ComputeBackend = backend, InstallationDirectory = folder };
     }
 
@@ -61,20 +61,20 @@ public sealed class AiInstaller
     public static async Task DownloadAsync(string url, string path, long length, string sha256, string stage, IProgress<AiInstallProgress>? progress, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (length <= 0 || sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)) throw new ArgumentException("Не заданы размер и SHA256 загрузки.");
+        if (length <= 0 || sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)) throw new ArgumentException(L("Не заданы размер и SHA256 загрузки.", "The download size and SHA256 are not set."));
         var temporary = PartialPath(path, sha256);
         // Keep a stable partial file for resume, but serialize writers (also across app instances).
         await using var downloadLock = new FileStream(temporary + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
         async Task<bool> Matches(string file)
         {
-            progress?.Report(new("Проверяем SHA256 · " + stage, 100));
+            progress?.Report(new(L("Проверяем SHA256 · ", "Verifying SHA256 · ") + stage, 100));
             await using var input = File.OpenRead(file);
             return Convert.ToHexString(await SHA256.HashDataAsync(input, cancellationToken)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
         }
         if (File.Exists(path))
         {
             if (new FileInfo(path).Length == length && await Matches(path)) return;
-            throw new IOException("В папке уже есть другой файл с таким именем. Выберите другую папку; существующий файл не будет перезаписан.");
+            throw new IOException(L("В папке уже есть другой файл с таким именем. Выберите другую папку; существующий файл не будет перезаписан.", "The folder already contains a different file with this name. Choose another folder; the existing file will not be overwritten."));
         }
         try
         {
@@ -92,13 +92,13 @@ public sealed class AiInstaller
                 {
                     var range = response.Content.Headers.ContentRange;
                     if (range is null || range.Unit != "bytes" || range.From != offset || range.To != length - 1 || range.Length != length)
-                        throw new InvalidDataException("Сервер вернул неверный диапазон докачивания.");
+                        throw new InvalidDataException(L("Сервер вернул неверный диапазон докачивания.", "The server returned an invalid resume range."));
                 }
                 else if (response.StatusCode == HttpStatusCode.OK) offset = 0;
-                else throw new InvalidDataException("Неподдерживаемый ответ сервера загрузки.");
+                else throw new InvalidDataException(L("Неподдерживаемый ответ сервера загрузки.", "Unsupported response from the download server."));
                 if (response.Content.Headers.ContentLength is { } advertised && advertised != length - offset)
-                    throw new InvalidDataException("Размер загрузки не соответствует закреплённой версии.");
-                var label = (offset > 0 ? "Докачиваем · " : "Скачиваем · ") + stage;
+                    throw new InvalidDataException(L("Размер загрузки не соответствует закреплённой версии.", "The download size does not match the pinned version."));
+                var label = (offset > 0 ? L("Докачиваем · ", "Resuming · ") : L("Скачиваем · ", "Downloading · ")) + stage;
                 progress?.Report(new(label, offset * 100d / length, offset, length));
                 await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken))
                 await using (var output = new FileStream(temporary, offset > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 131072, true))
@@ -106,14 +106,14 @@ public sealed class AiInstaller
                     var buffer = new byte[131072]; long total = offset; var report = Environment.TickCount64;
                     while (await input.ReadAsync(buffer, cancellationToken) is var read && read > 0)
                     {
-                        total += read; if (total > length) throw new InvalidDataException("Загрузка превышает ожидаемый размер.");
+                        total += read; if (total > length) throw new InvalidDataException(L("Загрузка превышает ожидаемый размер.", "The download exceeds the expected size."));
                         await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                         if (Environment.TickCount64 - report > 150) { progress?.Report(new(label, total * 100d / length, total, length)); report = Environment.TickCount64; }
                     }
-                    if (total != length) throw new EndOfStreamException("Соединение прервано. Повторите скачивание: загрузка продолжится с сохранённого места.");
+                    if (total != length) throw new EndOfStreamException(L("Соединение прервано. Повторите скачивание: загрузка продолжится с сохранённого места.", "The connection was interrupted. Download again: it will resume from where it stopped."));
                 }
             }
-            if (!await Matches(temporary)) throw new InvalidDataException("SHA256 не совпадает. Повреждённая загрузка удалена; повторите скачивание.");
+            if (!await Matches(temporary)) throw new InvalidDataException(L("SHA256 не совпадает. Повреждённая загрузка удалена; повторите скачивание.", "SHA256 mismatch. The corrupted download was deleted; download again."));
             cancellationToken.ThrowIfCancellationRequested(); File.Move(temporary, path);
         }
         catch (InvalidDataException) { if (File.Exists(temporary)) File.Delete(temporary); throw; }

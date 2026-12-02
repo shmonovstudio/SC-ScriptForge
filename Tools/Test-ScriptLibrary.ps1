@@ -19,9 +19,12 @@ function Mock-AD {
 }
 Test 'all 18 priority scripts parse and have bilingual metadata' {
     $count = 0
+    # Earlier samples carry English cards too, but are not priority tools with a Language parameter.
+    $samples = @('AD-DisplayName-Audit.ps1.meta.json', 'Local-Certificates.ps1.meta.json', 'System-Info.ps1.meta.json', 'System-Inventory.ps1.meta.json')
     foreach ($metaFile in (Get-ChildItem -LiteralPath $scriptsRoot -Recurse -Filter '*.ps1.meta.json')) {
         $meta = Get-Content -LiteralPath $metaFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $meta.Translations -or -not $meta.Translations.en -or -not $meta.Translations.ru) { continue }
+        Assert ($meta.Translations -and $meta.Translations.en.Name -and $meta.Translations.ru.Name) ($metaFile.Name + ': missing English card')
+        if ($samples -contains $metaFile.Name) { continue }
         $count++
         $parseErrors = $null; $tokens = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile($metaFile.FullName.Replace('.meta.json', ''), [ref]$tokens, [ref]$parseErrors)

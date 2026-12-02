@@ -12,7 +12,7 @@ internal sealed class RuntimeProcess : IDisposable
     private readonly JobHandle? _job;
     public RuntimeProcess(ProcessStartInfo info)
     {
-        Process = Process.Start(info) ?? throw new IOException("Не удалось запустить llama.cpp.");
+        Process = Process.Start(info) ?? throw new IOException(L("Не удалось запустить llama.cpp.", "Could not start llama.cpp."));
         try
         {
             if (OperatingSystem.IsWindows())

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Animation;
+using Avalonia.Automation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
@@ -18,6 +19,7 @@ using SC.ScriptForge.Core;
 using SC.ScriptForge.Models;
 using SC.ScriptForge.Services;
 using SC.ScriptForge.ViewModels;
+using ShmonovStudio.AI;
 
 namespace SC.ScriptForge;
 
@@ -43,14 +45,15 @@ public sealed partial class MainWindow : Window
     private readonly TransitioningContentControl _workspace;
     private readonly CrossFade _navigationTransition = new(TimeSpan.FromMilliseconds(340)) { FadeInEasing = new CubicEaseOut(), FadeOutEasing = new CubicEaseOut() };
     private readonly CrossFade _instantTransition = new(TimeSpan.Zero);
-    private readonly Dictionary<string, string> _sectionTitles = new() { ["trash"] = "Корзина" };
+    private readonly Dictionary<string, string> _sectionTitles = new();
+    private bool? _elevated;
     public LibraryViewModel Library => _library;
     public MainWindow(ScriptRepository repository, LibraryViewModel library, ComputerViewModel computer, PreferencesStore store,
         AppPreferences preferences, RunHistoryStore history, DiagnosticLog log, IPrivilegeService privilege, AiAssistantViewModel ai, AiSettingsStore aiSettings)
     {
         AvaloniaXamlLoader.Load(this);
         _repository = repository; _library = library; _computer = computer; _store = store; _preferences = preferences; _history = history; _log = log;
-        LibraryLocalization.Language = preferences.LibraryLanguage;
+        LibraryLocalization.Language = preferences.LibraryLanguage ?? LibraryLocalization.SystemDefault;
         _ai = ai; _aiSettings = aiSettings; _ai.IsScriptRunning = id => _runs.TryGetValue(id,out var run) && (run.ViewModel.IsRunning || run.ViewModel.IsChangingPolicy);
         _deletions = new(repository);
         _workspace = this.FindControl<TransitioningContentControl>("Workspace")!;
@@ -67,27 +70,11 @@ public sealed partial class MainWindow : Window
             this.FindControl<Button>("TitleSearch")!.Width = e.NewSize.Width < 1100 ? 240 : 340;
             var compact = e.NewSize.Width < 1180; if (_compact != compact) { _compact = compact; if (_section != "ai") Render(); }
         };
-        try { ToolTip.SetTip(this.FindControl<TextBlock>("TokenStatus")!, privilege.IsProcessElevated() ? "Повышенный токен" : "Обычные права"); }
+        try { _elevated = privilege.IsProcessElevated(); }
         catch (Exception e) { _log.Failure("token.read", e); }
-        var nav = this.FindControl<StackPanel>("Navigation")!;
-        var utilityNav = this.FindControl<StackPanel>("UtilityNavigation")!;
-        var toolsNav = this.FindControl<StackPanel>("ToolsNavigation")!;
-        foreach (var (id, label, icon, group) in new[] {
-            ("home", "Дашборд", "home", 0), ("library", "Каталог скриптов", "grid", 0),
-            ("favorites", "Избранное", "star", 0), ("history", "История запусков", "clock", 0),
-            ("myscripts", "Мои скрипты", "document", 1), ("automation", "Автоматизация", "clock", 1),
-            ("ai", "ИИ-помощник", "ai", 1), ("computer", "Мой компьютер", "computer", 1),
-            ("settings", "Настройки", "settings", 2) })
-        {
-            var button = Ui.Action(label, () => Navigate(id), "nav"); button.Name = "Nav_" + id;
-            var content = new Grid { ColumnDefinitions = new("18,*,Auto"), ColumnSpacing = 8 };
-            content.Children.Add(Ui.Icon(icon, 17)); content.Children.Add(ReferenceUi.Ellipsis(label, size: 12.5).Place(0, 1));
-            if (id == "library") { var count = Ui.Bound(nameof(LibraryViewModel.Entries) + ".Count", "muted"); count.Name = "NavLibraryCount"; count.DataContext = _library; count.FontSize = 10; content.Children.Add(count.Place(0,2)); }
-            button.Content = content; _nav[id] = button; _sectionTitles[id] = label;
-            (group == 0 ? nav : group == 1 ? toolsNav : utilityNav).Children.Add(button);
-        }
-        this.FindControl<Button>("SidebarRefresh")!.Click += async (_, _) => await GuardAsync("refresh", async () => { await _library.RefreshAsync(); Notify("Библиотека обновлена."); });
-        _ai.ScriptCreated += entry => Dispatcher.UIThread.Post(() => Notify($"«{entry.DisplayName}» сохранён в библиотеку · категория {entry.Category}. Откройте «Скрипты», чтобы запустить его."));
+        ApplyLanguageText();
+        this.FindControl<Button>("SidebarRefresh")!.Click += async (_, _) => await GuardAsync("refresh", async () => { await _library.RefreshAsync(); Notify(L("Библиотека обновлена.", "Library refreshed.")); });
+        _ai.ScriptCreated += entry => Dispatcher.UIThread.Post(() => Notify(L($"«{entry.DisplayName}» сохранён в библиотеку · категория {entry.Category}. Откройте «Скрипты», чтобы запустить его.", $"“{entry.DisplayName}” saved to the library · category {entry.Category}. Open “Scripts” to run it.")));
         this.FindControl<Button>("ThemeButton")!.Click += (_, _) => ToggleTheme();
         this.FindControl<Button>("TitleSearch")!.Click += (_, _) => FocusSearch();
         foreach (var name in new[] { "ThemeButton", "TitleSearch", "NoticeClose", "SidebarRefresh" }) Ui.ConfigureMotion(this.FindControl<Button>(name)!);
@@ -97,10 +84,61 @@ public sealed partial class MainWindow : Window
         _library.OperationFailed += (_, e) => ShowError("library", e);
         _computer.PropertyChanged += ComputerChanged;
         Opened += async (_, _) => await InitializeAsync();
-        Closing += (_, e) => { if (_busy || _ai.IsApplying || _runs.Values.Any(w => w.ViewModel.IsRunning || w.ViewModel.IsChangingPolicy)) { e.Cancel = true; Notify("Дождитесь завершения действия или остановите запущенный скрипт."); } };
-        Closed += (_, _) => { _closed = true; _ai.Dispose(); SavePreferences(); _watcher?.Dispose(); _computer.Dispose(); _library.PropertyChanged -= LibraryChanged; _computer.PropertyChanged -= ComputerChanged; foreach (var run in _runs.Values.ToArray()) run.Close(); };
+        Closing += (_, e) => { if (_busy || _ai.IsApplying || _runs.Values.Any(w => w.ViewModel.IsRunning || w.ViewModel.IsChangingPolicy)) { e.Cancel = true; Notify(L("Дождитесь завершения действия или остановите запущенный скрипт.", "Wait for the action to finish or stop the running script.")); } };
+        Closed += (_, _) => { _closed = true; LibraryLocalization.Changed -= LanguageChanged; _ai.Dispose(); SavePreferences(); _watcher?.Dispose(); _computer.Dispose(); _library.PropertyChanged -= LibraryChanged; _computer.PropertyChanged -= ComputerChanged; foreach (var run in _runs.Values.ToArray()) run.Close(); };
         InitializeAutomation();
+        LibraryLocalization.Changed += LanguageChanged;
         Navigate("home");
+    }
+    /// <summary>Re-applies every interface string after the language changes; open run windows keep their language.</summary>
+    private void ApplyLanguage()
+    {
+        if (_closed) return;
+        AiLocalization.Language = LibraryLocalization.Language;
+        _ai.RefreshLanguage();
+        ApplyLanguageText();
+        UpdateThemeButton();
+        LibraryChanged(this, new PropertyChangedEventArgs(nameof(LibraryViewModel.Entries)));
+        Navigate(_section);
+    }
+    private void LanguageChanged() { if (Dispatcher.UIThread.CheckAccess()) ApplyLanguage(); else Dispatcher.UIThread.Post(ApplyLanguage); }
+    private void ApplyLanguageText()
+    {
+        this.FindControl<TextBlock>("TitleSearchHint")!.Text = L("Найти скрипт или задачу…", "Find a script or task…");
+        var search = this.FindControl<Button>("TitleSearch")!;
+        AutomationProperties.SetName(search, L("Найти скрипт", "Find a script")); ToolTip.SetTip(search, L("Поиск по библиотеке (Ctrl+K)", "Search the library (Ctrl+K)"));
+        AutomationProperties.SetName(this.FindControl<Button>("ThemeButton")!, L("Сменить тему", "Switch theme"));
+        AutomationProperties.SetName(this.FindControl<Button>("NoticeClose")!, L("Закрыть уведомление", "Close notification"));
+        this.FindControl<TextBlock>("NavWorkspaceLabel")!.Text = L("РАБОЧАЯ ОБЛАСТЬ", "WORKSPACE");
+        this.FindControl<TextBlock>("NavToolsLabel")!.Text = L("ИНСТРУМЕНТЫ", "TOOLS");
+        this.FindControl<TextBlock>("SidebarPromoTitle")!.Text = L("Новые инструменты", "New tools");
+        this.FindControl<TextBlock>("SidebarPromoText")!.Text = L("Ваша библиотека скриптов всегда под рукой.", "Your script library is always at hand.");
+        this.FindControl<TextBlock>("SidebarRefreshText")!.Text = L("Обновить библиотеку →", "Refresh library →");
+        if (_elevated is { } elevated) ToolTip.SetTip(this.FindControl<TextBlock>("TokenStatus")!, elevated ? L("Повышенный токен", "Elevated token") : L("Обычные права", "Standard rights"));
+        BuildNavigation();
+    }
+    private void BuildNavigation()
+    {
+        var nav = this.FindControl<StackPanel>("Navigation")!;
+        var utilityNav = this.FindControl<StackPanel>("UtilityNavigation")!;
+        var toolsNav = this.FindControl<StackPanel>("ToolsNavigation")!;
+        nav.Children.Clear(); toolsNav.Children.Clear(); utilityNav.Children.Clear(); _nav.Clear();
+        _sectionTitles.Clear(); _sectionTitles["trash"] = L("Корзина", "Trash");
+        foreach (var (id, label, icon, group) in new[] {
+            ("home", L("Дашборд", "Dashboard"), "home", 0), ("library", L("Каталог скриптов", "Script catalog"), "grid", 0),
+            ("favorites", L("Избранное", "Favorites"), "star", 0), ("history", L("История запусков", "Run history"), "clock", 0),
+            ("myscripts", L("Мои скрипты", "My scripts"), "document", 1), ("automation", L("Автоматизация", "Automation"), "clock", 1),
+            ("ai", L("ИИ-помощник", "AI assistant"), "ai", 1), ("computer", L("Мой компьютер", "My computer"), "computer", 1),
+            ("settings", L("Настройки", "Settings"), "settings", 2) })
+        {
+            var button = Ui.Action(label, () => Navigate(id), "nav"); button.Name = "Nav_" + id;
+            var content = new Grid { ColumnDefinitions = new("18,*,Auto"), ColumnSpacing = 8 };
+            content.Children.Add(Ui.Icon(icon, 17)); content.Children.Add(ReferenceUi.Ellipsis(label, size: 12.5).Place(0, 1));
+            if (id == "library") { var count = Ui.Bound(nameof(LibraryViewModel.Entries) + ".Count", "muted"); count.Name = "NavLibraryCount"; count.DataContext = _library; count.FontSize = 10; content.Children.Add(count.Place(0,2)); }
+            button.Content = content; _nav[id] = button; _sectionTitles[id] = label;
+            (group == 0 ? nav : group == 1 ? toolsNav : utilityNav).Children.Add(button);
+        }
+        foreach (var item in _nav) item.Value.Classes.Set("active", item.Key == _section);
     }
     public async Task InitializeAsync()
     {
@@ -122,7 +160,7 @@ public sealed partial class MainWindow : Window
     {
         var light = Application.Current?.RequestedThemeVariant != ThemeVariant.Dark;
         this.FindControl<Lucide.Avalonia.LucideIcon>("ThemeIcon")!.Kind = light ? Lucide.Avalonia.LucideIconKind.Moon : Lucide.Avalonia.LucideIconKind.Sun;
-        ToolTip.SetTip(this.FindControl<Button>("ThemeButton")!, light ? "Тёмная тема" : "Светлая тема");
+        ToolTip.SetTip(this.FindControl<Button>("ThemeButton")!, light ? L("Тёмная тема", "Dark theme") : L("Светлая тема", "Light theme"));
     }
     private void FocusSearch()
     {
@@ -143,7 +181,7 @@ public sealed partial class MainWindow : Window
     }
     private void LibraryChanged(object? sender, PropertyChangedEventArgs e)
     {
-        this.FindControl<TextBlock>("StatusText")!.Text = _library.IsLoading ? "Обновляем библиотеку…" : _library.IsSearching ? "Ищем…" : $"Скриптов: {_library.Entries.Count} · v1.5.1";
+        this.FindControl<TextBlock>("StatusText")!.Text = _library.IsLoading ? L("Обновляем библиотеку…", "Refreshing the library…") : _library.IsSearching ? L("Ищем…", "Searching…") : L($"Скриптов: {_library.Entries.Count} · v1.5.1", $"Scripts: {_library.Entries.Count} · v1.5.1");
         this.FindControl<Border>("StatusDot")!.Background = Brush.Parse(_library.IsLoading || _library.IsSearching ? "#E0A93B" : "#2AC5AC");
         if (e.PropertyName == nameof(LibraryViewModel.Entries) && _section is "home" or "categories") Render();
     }
@@ -157,7 +195,7 @@ public sealed partial class MainWindow : Window
         _library.Section = section switch { "favorites" => LibrarySection.Favorites, "home" => LibrarySection.Home, _ => LibrarySection.Library };
         var highlighted = section;
         foreach (var item in _nav) item.Value.Classes.Set("active", item.Key == highlighted);
-        this.FindControl<TextBlock>("TitleSection")!.Text = _sectionTitles.GetValueOrDefault(section, "Дашборд");
+        this.FindControl<TextBlock>("TitleSection")!.Text = _sectionTitles.GetValueOrDefault(section, L("Дашборд", "Dashboard"));
         Render(animate: true);
     }
     private Task ShowAiSettingsAsync() => AiSettingsWindow.ShowAsync(this, _ai, _aiSettings);
@@ -178,7 +216,7 @@ public sealed partial class MainWindow : Window
     {
         if (_busy) return; _busy = true;
         try { await work(); }
-        catch (OperationCanceledException) { Notify("Действие отменено."); }
+        catch (OperationCanceledException) { Notify(L("Действие отменено.", "Action cancelled.")); }
         catch (Exception e) { ShowError(operation, e); }
         finally { _busy = false; }
     }
@@ -190,7 +228,7 @@ public sealed partial class MainWindow : Window
         var heading = Ui.Stack(Ui.Text(title, "heading"), Ui.Text(description, "muted", 12)); heading.Spacing = 7; grid.Children.Add(heading);
         var row = Ui.Row(actions); Grid.SetColumn(row, 1); row.VerticalAlignment = VerticalAlignment.Top; grid.Children.Add(row); return grid;
     }
-    private string Value(string category, string key) => _computer.Find(category, key)?.Display ?? (_computer.IsBusy ? "Получаем данные…" : "Недоступно");
+    private string Value(string category, string key) => _computer.Find(category, key)?.Display ?? (_computer.IsBusy ? L("Получаем данные…", "Getting data…") : L("Недоступно", "Unavailable"));
     private Control Summary(string label, string value, string icon)
     {
         var layout = new Grid { ColumnDefinitions = new("*,42"), ColumnSpacing = 12 };
@@ -198,16 +236,16 @@ public sealed partial class MainWindow : Window
     }
     private Control ComputerView()
     {
-        var root = Ui.Stack(Header("Мой компьютер", Environment.MachineName + "  ·  Характеристики и состояние системы", Ui.Action("Обновить данные", () => _computer.RefreshCommand.Execute(null), "primary"), Command("Экспорт", ExportInventoryAsync)));
+        var root = Ui.Stack(Header(L("Мой компьютер", "My computer"), Environment.MachineName + L("  ·  Характеристики и состояние системы", "  ·  System specifications and status"), Ui.Action(L("Обновить данные", "Refresh data"), () => _computer.RefreshCommand.Execute(null), "primary"), Command(L("Экспорт", "Export"), ExportInventoryAsync)));
         var summary = new UniformGrid { Columns = _compact ? 2 : 4 };
-        foreach (var card in new[] { Summary("Система", Value("os", "name"), "computer"), Summary("Процессор", Value("cpu", "model"), "cpu"), Summary("Память", Value("memory", "installed"), "memory"), Summary("Время работы", Value("os", "uptime"), "history") }) { card.Margin = new(0, 0, 12, 12); summary.Children.Add(card); }
+        foreach (var card in new[] { Summary(L("Система", "System"), Value("os", "name"), "computer"), Summary(L("Процессор", "Processor"), Value("cpu", "model"), "cpu"), Summary(L("Память", "Memory"), Value("memory", "installed"), "memory"), Summary(L("Время работы", "Uptime"), Value("os", "uptime"), "history") }) { card.Margin = new(0, 0, 12, 12); summary.Children.Add(card); }
         root.Children.Add(summary);
         var tabs = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var (id, title) in new[] { ("overview", "Обзор"), ("cpu-memory", "Процессор и память"), ("disks", "Диски"), ("gpu", "Видеокарта"), ("network", "Сеть"), ("bios", "Система и BIOS") })
+        foreach (var (id, title) in new[] { ("overview", L("Обзор", "Overview")), ("cpu-memory", L("Процессор и память", "Processor and memory")), ("disks", L("Диски", "Disks")), ("gpu", L("Видеокарта", "Graphics")), ("network", L("Сеть", "Network")), ("bios", L("Система и BIOS", "System and BIOS")) })
         { var button = Ui.Action(title, () => { _inventoryTab = id; Render(animate: true); }, "tab"); button.Classes.Set("active", _inventoryTab == id); button.Margin = new(0, 0, 4, 4); tabs.Children.Add(button); }
         root.Children.Add(tabs);
         var statusIcon = Ui.Icon("status",13); Ui.Resource(statusIcon,Lucide.Avalonia.LucideIcon.ForegroundProperty,"ScAccentText");
-        root.Children.Add(Ui.Row(statusIcon, Ui.Text(_computer.Message, "muted", 11), _computer.IsBusy ? Ui.Action("Отменить", () => _computer.CancelCommand.Execute(null), "ghost") : Ui.Text("")));
+        root.Children.Add(Ui.Row(statusIcon, Ui.Text(_computer.Message, "muted", 11), _computer.IsBusy ? Ui.Action(L("Отменить", "Cancel"), () => _computer.CancelCommand.Execute(null), "ghost") : Ui.Text("")));
         if (_computer.IsBusy) root.Children.Add(new ProgressBar { IsIndeterminate = true });
         if (_computer.Snapshot is { } snapshot)
         {
@@ -233,18 +271,18 @@ public sealed partial class MainWindow : Window
                 root.Children.Add(wrap);
             }
         }
-        root.Children.Add(Ui.Text("Источник и время получения — в подсказке к значению", "muted", 10));
+        root.Children.Add(Ui.Text(L("Источник и время получения — в подсказке к значению", "The source and time of retrieval are in the value tooltip"), "muted", 10));
         return Ui.Scroll(root);
     }
     private Control TrashView()
     {
-        var root = Ui.Stack(Header("Корзина", "Скрипты можно восстановить вместе с метаданными", Command("Отменить удаление", async () => { _deletions.Undo(); await _library.RefreshAsync(); Render(); })));
-        var entries = _repository.GetTrash(); if (entries.Count == 0) root.Children.Add(Ui.Card(Ui.Stack(Ui.Text("Корзина пуста", "section"), Ui.Text("Удалённые скрипты появятся здесь. Их можно будет восстановить.", "muted", 13))));
+        var root = Ui.Stack(Header(L("Корзина", "Trash"), L("Скрипты можно восстановить вместе с метаданными", "Scripts can be restored together with their metadata"), Command(L("Отменить удаление", "Undo deletion"), async () => { _deletions.Undo(); await _library.RefreshAsync(); Render(); })));
+        var entries = _repository.GetTrash(); if (entries.Count == 0) root.Children.Add(Ui.Card(Ui.Stack(Ui.Text(L("Корзина пуста", "Trash is empty"), "section"), Ui.Text(L("Удалённые скрипты появятся здесь. Их можно будет восстановить.", "Deleted scripts will appear here. You can restore them."), "muted", 13))));
         var rows = Ui.Stack(); rows.Spacing = 0;
         foreach (var entry in entries)
         {
-            var restore = Command("Восстановить", async () => { await Task.Run(() => _repository.RestoreFromTrash(entry)); await _library.RefreshAsync(); Render(); });
-            var delete = Command("Удалить навсегда", async () => { if (await Dialogs.ConfirmAsync(this, "Удалить навсегда?", entry.Name + " будет удалён из корзины без возможности отмены.")) { await Task.Run(() => _repository.PermanentlyDelete(entry)); Render(); } }, "danger");
+            var restore = Command(L("Восстановить", "Restore"), async () => { await Task.Run(() => _repository.RestoreFromTrash(entry)); await _library.RefreshAsync(); Render(); });
+            var delete = Command(L("Удалить навсегда", "Delete permanently"), async () => { if (await Dialogs.ConfirmAsync(this, L("Удалить навсегда?", "Delete permanently?"), entry.Name + L(" будет удалён из корзины без возможности отмены.", " will be removed from the trash. This cannot be undone."))) { await Task.Run(() => _repository.PermanentlyDelete(entry)); Render(); } }, "danger");
             var row = Ui.Stack(Ui.Text(entry.Display, size: 14), Ui.Row(restore, delete)); row.Spacing = 10;
             var item = new Border { Child = row, Padding = new(18), BorderThickness = new(0,0,0,1) }; Ui.Resource(item, Border.BorderBrushProperty, "ScLine"); rows.Children.Add(item);
         }
@@ -259,39 +297,39 @@ public sealed partial class MainWindow : Window
     }
     private async Task ImportAsync()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = true, Title = "Импорт скриптов", FileTypeFilter = [new("PowerShell") { Patterns = ["*.ps1"] }] });
+        var files = await StorageProvider.OpenFilePickerAsync(new() { AllowMultiple = true, Title = L("Импорт скриптов", "Import scripts"), FileTypeFilter = [new("PowerShell") { Patterns = ["*.ps1"] }] });
         await ImportPathsAsync(files.Select(f => f.TryGetLocalPath()).OfType<string>());
     }
     private async Task ImportPathsAsync(IEnumerable<string> paths)
     {
         var category = _library.Category == "Все категории" ? "Other" : _library.Category; Guid? last = null; var count = 0;
         foreach (var path in paths) { last = (await Task.Run(() => _repository.Import(path, category))).Id; count++; }
-        if (count == 0) return; await _library.RefreshAsync(last); Navigate("library"); Notify($"Импортировано: {count}");
+        if (count == 0) return; await _library.RefreshAsync(last); Navigate("library"); Notify(L($"Импортировано: {count}", $"Imported: {count}"));
     }
     private bool Running(ScriptEntry entry) => (_ai.IsApplying && _ai.SelectedEntry?.Id == entry.Id) || (_runs.TryGetValue(entry.Id, out var window) && (window.ViewModel.IsRunning || window.ViewModel.IsChangingPolicy));
     private async Task EditCodeAsync(ScriptEntry entry)
     {
-        if (Running(entry)) { Notify("Остановите запуск перед редактированием."); return; }
+        if (Running(entry)) { Notify(L("Остановите запуск перед редактированием.", "Stop the run before editing.")); return; }
         var code = await Task.Run(() => ScriptRepository.ReadCode(entry.FilePath));
         var edited = await Dialogs.CodeAsync(this, entry.DisplayName, code); if (edited is null || edited == code) return;
         await Task.Run(() => _repository.WriteCode(entry, edited)); await _library.RefreshAsync(entry.Id);
         if (_runs.TryGetValue(entry.Id, out var run)) await run.ViewModel.ReloadAsync();
-        Notify("Сохранено. Предыдущая версия доступна в истории.");
+        Notify(L("Сохранено. Предыдущая версия доступна в истории.", "Saved. The previous version is available in history."));
     }
     private async Task MetadataAsync(ScriptEntry entry)
     {
-        if (Running(entry)) { Notify("Остановите запуск перед изменением скрипта."); return; }
+        if (Running(entry)) { Notify(L("Остановите запуск перед изменением скрипта.", "Stop the run before changing the script.")); return; }
         var values = await Dialogs.MetadataAsync(this, _repository.Categories, entry); if (values is null) return;
         await Task.Run(() => _repository.EditMetadata(entry, values.Name, values.Category, values.Description, values.Notes, values.Tags, values.Favorite, values.Status));
         if (_runs.Remove(entry.Id, out var run)) run.Close(); await _library.RefreshAsync(entry.Id); Render();
     }
     private async Task VersionsAsync(ScriptEntry entry)
-    { if (Running(entry)) { Notify("Остановите запуск перед восстановлением версии."); return; } await Dialogs.VersionsAsync(this, _repository, entry); await _library.RefreshAsync(entry.Id); if (_runs.TryGetValue(entry.Id, out var run)) await run.ViewModel.ReloadAsync(); }
+    { if (Running(entry)) { Notify(L("Остановите запуск перед восстановлением версии.", "Stop the run before restoring a version.")); return; } await Dialogs.VersionsAsync(this, _repository, entry); await _library.RefreshAsync(entry.Id); if (_runs.TryGetValue(entry.Id, out var run)) await run.ViewModel.ReloadAsync(); }
     private async Task DeleteAsync(ScriptEntry entry)
     {
-        if (Running(entry)) { Notify("Остановите запуск перед удалением."); return; }
-        if (!await Dialogs.ConfirmAsync(this, "Переместить в корзину?", entry.DisplayName + " можно будет восстановить.")) return;
-        await Task.Run(() => _deletions.Delete(entry)); if (_runs.Remove(entry.Id, out var run)) run.Close(); await _library.RefreshAsync(); Notify("Скрипт в корзине · Ctrl+Z для отмены.");
+        if (Running(entry)) { Notify(L("Остановите запуск перед удалением.", "Stop the run before deleting.")); return; }
+        if (!await Dialogs.ConfirmAsync(this, L("Переместить в корзину?", "Move to trash?"), entry.DisplayName + L(" можно будет восстановить.", " can be restored later."))) return;
+        await Task.Run(() => _deletions.Delete(entry)); if (_runs.Remove(entry.Id, out var run)) run.Close(); await _library.RefreshAsync(); Notify(L("Скрипт в корзине · Ctrl+Z для отмены.", "Script moved to trash · Ctrl+Z to undo."));
     }
     private async Task SyntaxAsync(ScriptEntry entry)
     {
@@ -300,17 +338,17 @@ public sealed partial class MainWindow : Window
         if (choice == SyntaxDialogChoice.Edit) await EditCodeAsync(entry);
         else if (choice == SyntaxDialogChoice.AskAi)
         {
-            if (_ai.IsBusy) { Notify("Дождитесь ответа SC AI или остановите генерацию."); return; }
-            Navigate("ai"); await _ai.FixAsync(entry, "Ошибки синтаксиса PowerShell:\n" + result.Message);
+            if (_ai.IsBusy) { Notify(L("Дождитесь ответа SC AI или остановите генерацию.", "Wait for the SC AI answer or stop generation.")); return; }
+            Navigate("ai"); await _ai.FixAsync(entry, L("Ошибки синтаксиса PowerShell:\n", "PowerShell syntax errors:\n") + result.Message);
         }
     }
     private void OpenRun(ScriptEntry entry)
     {
-        if (_ai.IsApplying && _ai.SelectedEntry?.Id == entry.Id) { Notify("Дождитесь применения предложения ИИ."); return; }
+        if (_ai.IsApplying && _ai.SelectedEntry?.Id == entry.Id) { Notify(L("Дождитесь применения предложения ИИ.", "Wait for the AI proposal to be applied.")); return; }
         if (_runs.TryGetValue(entry.Id, out var existing)) { existing.Activate(); return; }
         var window = new ScriptRunWindow(entry, _repository.DataRoot, _history, _log,(script,error) =>
         {
-            if (_ai.IsBusy) { Notify("Дождитесь ответа ИИ или остановите генерацию."); return false; }
+            if (_ai.IsBusy) { Notify(L("Дождитесь ответа ИИ или остановите генерацию.", "Wait for the AI answer or stop generation.")); return false; }
             Navigate("ai"); Activate(); _ = _ai.FixAsync(script, error); return true;
         }); _runs[entry.Id] = window;
         var previousRun = _history.LatestFor(entry.Id);
@@ -325,22 +363,22 @@ public sealed partial class MainWindow : Window
     }
     private void OpenAi(ScriptEntry entry)
     {
-        if (_ai.IsBusy) { Notify("Дождитесь ответа SC AI или остановите генерацию."); return; }
+        if (_ai.IsBusy) { Notify(L("Дождитесь ответа SC AI или остановите генерацию.", "Wait for the SC AI answer or stop generation.")); return; }
         _ai.SelectedEntry = entry; _ai.AutoDetect = true; Navigate("ai");
     }
     private async Task ExportScriptAsync(ScriptEntry entry)
     { var file = await StorageProvider.SaveFilePickerAsync(new() { SuggestedFileName = entry.FileName, DefaultExtension = "ps1" }); if (file?.TryGetLocalPath() is { } path) await Task.Run(() => File.Copy(entry.FilePath, path, true)); }
     private async Task ExportInventoryAsync()
     {
-        if (_computer.Snapshot is not { } snapshot) { Notify("Сначала получите характеристики компьютера."); return; }
+        if (_computer.Snapshot is not { } snapshot) { Notify(L("Сначала получите характеристики компьютера.", "Get the computer specifications first.")); return; }
         var options = await Dialogs.InventoryExportAsync(this); if (options is null) return;
         var file = await StorageProvider.SaveFilePickerAsync(new() { SuggestedFileName = "SC-Computer-" + DateTime.Now.ToString("yyyyMMdd") + (options.Json ? ".json" : ".txt"), DefaultExtension = options.Json ? "json" : "txt" });
         if (file?.TryGetLocalPath() is not { } path) return;
         var selected = InventoryExport.Select(snapshot, options.Categories, options.Sensitive);
-        await File.WriteAllTextAsync(path, options.Json ? InventoryExport.Json(selected) : InventoryExport.Text(selected)); Notify("Характеристики экспортированы.");
+        await File.WriteAllTextAsync(path, options.Json ? InventoryExport.Json(selected) : InventoryExport.Text(selected)); Notify(L("Характеристики экспортированы.", "Specifications exported."));
     }
     private async Task BackupAsync()
-    { var file = await StorageProvider.SaveFilePickerAsync(new() { SuggestedFileName = "SC-ScriptForge-" + DateTime.Now.ToString("yyyyMMdd") + ".zip", DefaultExtension = "zip" }); if (file?.TryGetLocalPath() is { } path) { await Task.Run(() => _repository.CreateBackup(path)); Notify("Резервная копия создана."); } }
+    { var file = await StorageProvider.SaveFilePickerAsync(new() { SuggestedFileName = "SC-ScriptForge-" + DateTime.Now.ToString("yyyyMMdd") + ".zip", DefaultExtension = "zip" }); if (file?.TryGetLocalPath() is { } path) { await Task.Run(() => _repository.CreateBackup(path)); Notify(L("Резервная копия создана.", "Backup created.")); } }
     private static Task OpenFolderAsync(string path) { Directory.CreateDirectory(path); Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); return Task.CompletedTask; }
     private async void OnKeyDown(object? sender, KeyEventArgs e)
     {
@@ -360,8 +398,8 @@ public sealed partial class MainWindow : Window
                 if (_workspace.Content is AiAssistantView aiView && aiView.GetVisualDescendants().OfType<TabControl>().FirstOrDefault(t => t.Name == "AiTabs")?.SelectedIndex == 0) await _ai.GenerateAsync();
                 break;
             case Key.Enter when _library.SelectedEntry is { } run: OpenRun(run); break;
-            case Key.P: await Dialogs.PaletteAsync(this, new Dictionary<string, Action> { ["Главная"] = () => Navigate("home"), ["Скрипты"] = () => Navigate("library"), ["Избранное"] = () => Navigate("favorites"), ["SC AI · написать скрипт"] = () => Navigate("ai"), ["Мой компьютер"] = () => Navigate("computer"), ["Новый скрипт"] = () => _ = GuardAsync("create", CreateAsync), ["Импорт .ps1"] = () => _ = GuardAsync("import", ImportAsync), ["Модель SC AI"] = () => _ = ShowAiSettingsAsync(), ["Корзина"] = () => Navigate("trash"), ["Журнал запусков"] = () => Navigate("history"), ["Настройки"] = () => Navigate("settings"),
-                ["Сменить тему · Ctrl+T"] = ToggleTheme }); break;
+            case Key.P: await Dialogs.PaletteAsync(this, new Dictionary<string, Action> { [L("Главная", "Home")] = () => Navigate("home"), [L("Скрипты", "Scripts")] = () => Navigate("library"), [L("Избранное", "Favorites")] = () => Navigate("favorites"), [L("SC AI · написать скрипт", "SC AI · write a script")] = () => Navigate("ai"), [L("Мой компьютер", "My computer")] = () => Navigate("computer"), [L("Новый скрипт", "New script")] = () => _ = GuardAsync("create", CreateAsync), [L("Импорт .ps1", "Import .ps1")] = () => _ = GuardAsync("import", ImportAsync), [L("Модель SC AI", "SC AI model")] = () => _ = ShowAiSettingsAsync(), [L("Корзина", "Trash")] = () => Navigate("trash"), [L("Журнал запусков", "Run history")] = () => Navigate("history"), [L("Настройки", "Settings")] = () => Navigate("settings"),
+                [L("Сменить тему · Ctrl+T", "Switch theme · Ctrl+T")] = ToggleTheme }); break;
             default: return;
         }
         e.Handled = true;

@@ -5,4 +5,5 @@
   <Compile Include="..\Services\PowerShellHost.cs;..\Services\PowerShellSyntaxService.cs;..\Services\PowerShellContextService.cs;..\Services\PowerShellDependencyService.cs;..\Services\ScriptParameterService.cs;..\Services\ScriptExecutionService.cs;..\Services\ExecutionPolicyService.cs" Link="Services\%(Filename)%(Extension)" />
   <EmbeddedResource Include="..\Runtime\*.ps1" LogicalName="SC.ScriptForge.Runtime.%(Filename)%(Extension)" />
  </ItemGroup>
+ <ItemGroup><Using Include="SC.ScriptForge.Services.LibraryLocalization" Static="true" /></ItemGroup>
 </Project>

@@ -52,11 +52,11 @@ public sealed class LibraryViewModel : ObservableObject, IDisposable
     public bool HasQuery => Query.Length > 0;
     public bool CanStartLibrary => _entries.Count == 0 && !HasActiveFilters && Section != LibrarySection.Favorites;
     public bool ShowFavoriteGuidance => !HasActiveFilters && Section == LibrarySection.Favorites;
-    public string ResultSummary => $"{_filtered.Count} из {_entries.Count} скриптов";
-    public string ActivityText => IsLoading ? "Обновляем библиотеку…" : IsSearching ? "Ищем в библиотеке…" : ResultSummary;
-    public string EmptyTitle => HasActiveFilters ? "Ничего не найдено" : Section == LibrarySection.Favorites ? "Здесь будет избранное" : "Ваша библиотека начинается здесь";
-    public string EmptyDescription => HasActiveFilters ? "Попробуйте другой запрос или сбросьте фильтры."
-        : Section == LibrarySection.Favorites ? "Отметьте скрипты звёздочкой — они появятся здесь." : "Создайте скрипт или импортируйте файл .ps1.";
+    public string ResultSummary => L($"{_filtered.Count} из {_entries.Count} скриптов", $"{_filtered.Count} of {_entries.Count} scripts");
+    public string ActivityText => IsLoading ? L("Обновляем библиотеку…", "Refreshing the library…") : IsSearching ? L("Ищем в библиотеке…", "Searching the library…") : ResultSummary;
+    public string EmptyTitle => HasActiveFilters ? L("Ничего не найдено", "Nothing found") : Section == LibrarySection.Favorites ? L("Здесь будет избранное", "Your favorites will appear here") : L("Ваша библиотека начинается здесь", "Your library starts here");
+    public string EmptyDescription => HasActiveFilters ? L("Попробуйте другой запрос или сбросьте фильтры.", "Try a different query or reset the filters.")
+        : Section == LibrarySection.Favorites ? L("Отметьте скрипты звёздочкой — они появятся здесь.", "Star scripts and they will appear here.") : L("Создайте скрипт или импортируйте файл .ps1.", "Create a script or import a .ps1 file.");
 
     public ScriptEntry? SelectedEntry
     {
@@ -82,14 +82,14 @@ public sealed class LibraryViewModel : ObservableObject, IDisposable
     public string Status { get => _status; set { if (Set(ref _status, value ?? "All")) QueueSearch(); } }
     public LibrarySort Sort { get => _sort; set { if (Set(ref _sort, value)) QueueSearch(); } }
 
-    public IReadOnlyList<FilterOption<string>> StatusOptions { get; } = new[]
+    public IReadOnlyList<FilterOption<string>> StatusOptions => new[]
     {
-        new FilterOption<string>("All", "Все статусы"), new("Draft", "Черновики"), new("Ready", "Готовые"), new("Archived", "Архив")
+        new FilterOption<string>("All", L("Все статусы", "All statuses")), new("Draft", L("Черновики", "Drafts")), new("Ready", L("Готовые", "Ready")), new("Archived", L("Архив", "Archived"))
     };
-    public IReadOnlyList<FilterOption<LibrarySort>> SortOptions { get; } = new[]
+    public IReadOnlyList<FilterOption<LibrarySort>> SortOptions => new[]
     {
-        new FilterOption<LibrarySort>(LibrarySort.Recent, "Сначала новые"), new(LibrarySort.Name, "По названию"),
-        new(LibrarySort.Category, "По категории"), new(LibrarySort.Favorites, "Избранное сверху")
+        new FilterOption<LibrarySort>(LibrarySort.Recent, L("Сначала новые", "Newest first")), new(LibrarySort.Name, L("По названию", "By name")),
+        new(LibrarySort.Category, L("По категории", "By category")), new(LibrarySort.Favorites, L("Избранное сверху", "Favorites first"))
     };
 
     public async Task RefreshAsync(Guid? preferredId = null)
@@ -115,7 +115,7 @@ public sealed class LibraryViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { if (!_disposed && revision == _refreshRevision) OperationFailed?.Invoke("Не удалось обновить библиотеку", ex); }
+        { if (!_disposed && revision == _refreshRevision) OperationFailed?.Invoke(L("Не удалось обновить библиотеку", "Could not refresh the library"), ex); }
         finally
         {
             if (!_disposed && revision == _refreshRevision) { IsLoading = false; Raise(nameof(IsEmpty)); }
@@ -163,7 +163,7 @@ public sealed class LibraryViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        { if (!_disposed && revision == _searchRevision) OperationFailed?.Invoke("Не удалось выполнить поиск", ex); }
+        { if (!_disposed && revision == _searchRevision) OperationFailed?.Invoke(L("Не удалось выполнить поиск", "Search failed"), ex); }
         finally { if (!_disposed && revision == _searchRevision) IsSearching = false; }
     }
 

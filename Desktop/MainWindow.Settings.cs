@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using SC.ScriptForge.Services;
 
 namespace SC.ScriptForge;
@@ -24,58 +25,59 @@ public sealed partial class MainWindow
             var layout=new Grid{ColumnDefinitions=new("26,*"),ColumnSpacing=16};var glyph=Ui.Icon(icon,21);glyph.VerticalAlignment=VerticalAlignment.Top;glyph.Margin=new(0,2,0,0);layout.Children.Add(glyph);layout.Children.Add(body.Place(0,1));var card=Ui.Card(layout);card.Padding=new(16,13);return card;
         }
         var root=new Grid{Name="SettingsPage",ColumnDefinitions=new(_compact?"*,300":"*,380")};
-        var page=Ui.Stack(ReferenceUi.Heading("Настройки приложения","Настройки и безопасность","Настройте внешний вид, выполнение скриптов и другие параметры"));page.Margin=new(32,30,28,28);page.Spacing=13;
+        var page=Ui.Stack(ReferenceUi.Heading(L("Настройки приложения", "App settings"),L("Настройки и безопасность", "Settings and security"),L("Настройте внешний вид, выполнение скриптов и другие параметры", "Configure appearance, script execution and other options")));page.Margin=new(32,30,28,28);page.Spacing=13;
         page.Children[0].Margin=new(0,0,0,10);
-        var theme=new ComboBox{Name="SettingsTheme",ItemsSource=new[]{"Тёмная","Светлая (по умолчанию)"},SelectedIndex=ActualThemeVariant==ThemeVariant.Light?1:0,MinWidth=_compact?125:190};AutomationProperties.SetName(theme,"Тема интерфейса");
+        var theme=new ComboBox{Name="SettingsTheme",ItemsSource=new[]{L("Тёмная", "Dark"),L("Светлая (по умолчанию)", "Light (default)")},SelectedIndex=ActualThemeVariant==ThemeVariant.Light?1:0,MinWidth=_compact?125:190};AutomationProperties.SetName(theme,L("Тема интерфейса", "Interface theme"));
         theme.SelectionChanged+=(_,_)=>{_preferences.Theme=theme.SelectedIndex==1?"Light":"Dark";ApplyTheme();SavePreferences();};
         var language=new ComboBox{Name="SettingsLibraryLanguage",ItemsSource=new[]{"Русский", "English"},SelectedIndex=LibraryLocalization.IsEnglish?1:0,MinWidth=_compact?125:190};
-        AutomationProperties.SetName(language,"Язык библиотеки и отчётов / Library and report language");
-        language.SelectionChanged+=async (_,_)=>
+        AutomationProperties.SetName(language,"Язык интерфейса / Interface language");
+        language.SelectionChanged+=(_,_)=>
         {
-            _preferences.LibraryLanguage=language.SelectedIndex==1?"en":"ru";
-            LibraryLocalization.Language=_preferences.LibraryLanguage;SavePreferences();
-            await _library.RefreshAsync();
+            var selected=language.SelectedIndex==1?"en":"ru";if(selected==LibraryLocalization.Language)return;
+            _preferences.LibraryLanguage=selected;SavePreferences();
+            // Rebuilding the page replaces this ComboBox, so switch after the selection event completes.
+            Dispatcher.UIThread.Post(async ()=>{LibraryLocalization.Language=selected;await _library.RefreshAsync();});
         };
-        theme.HorizontalAlignment=HorizontalAlignment.Stretch;language.HorizontalAlignment=HorizontalAlignment.Stretch;var appearance=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=24};appearance.Children.Add(Ui.Field("Тема интерфейса",theme));appearance.Children.Add(Ui.Field("Язык библиотеки и отчётов / Library language",language).Place(0,1));
-        page.Children.Add(Section("theme","Внешний вид","Настройки интерфейса приложения",appearance));
-        page.Children.Add(Ui.Text("Язык меняет названия, описания и новые отчёты встроенных проверок. Окна запуска используют язык, выбранный при открытии. / Applies to built-in cards and new reports. Run windows keep the language selected when opened.","muted",11));
-        var motion=new ToggleSwitch{IsChecked=_preferences.ReduceMotion};AutomationProperties.SetName(motion,"Уменьшить анимацию");motion.IsCheckedChanged+=(_,_)=>{_preferences.ReduceMotion=motion.IsChecked==true;Ui.ReduceMotion=_preferences.ReduceMotion;SavePreferences();};
-        page.Children.Add(Section("shield","Политика выполнения","Правила запуска PowerShell-скриптов",
+        theme.HorizontalAlignment=HorizontalAlignment.Stretch;language.HorizontalAlignment=HorizontalAlignment.Stretch;var appearance=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=24};appearance.Children.Add(Ui.Field(L("Тема интерфейса", "Interface theme"),theme));appearance.Children.Add(Ui.Field("Язык интерфейса / Language",language).Place(0,1));
+        page.Children.Add(Section("theme",L("Внешний вид", "Appearance"),L("Настройки интерфейса приложения", "Application interface settings"),appearance));
+        page.Children.Add(Ui.Text(L("Язык меняет интерфейс, карточки встроенных скриптов и новые отчёты. Уже открытые окна запуска сохраняют прежний язык.","Changes the interface, built-in script cards and new reports. Run windows that are already open keep their language."),"muted",11));
+        var motion=new ToggleSwitch{IsChecked=_preferences.ReduceMotion};AutomationProperties.SetName(motion,L("Уменьшить анимацию", "Reduce motion"));motion.IsCheckedChanged+=(_,_)=>{_preferences.ReduceMotion=motion.IsChecked==true;Ui.ReduceMotion=_preferences.ReduceMotion;SavePreferences();};
+        page.Children.Add(Section("shield",L("Политика выполнения", "Execution policy"),L("Правила запуска PowerShell-скриптов", "Rules for running PowerShell scripts"),
             PolicyFields()));
         Control PolicyFields()
         {
             var grid=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=24};
-            grid.Children.Add(Setting("Проверка перед запуском","Параметры и политика выполнения",Feedback.Chip("Включена",Tone.Success)));
-            grid.Children.Add(Setting("Уменьшить анимацию","Спокойные переходы",motion).Place(0,1));
+            grid.Children.Add(Setting(L("Проверка перед запуском", "Pre-run check"),L("Параметры и политика выполнения", "Parameters and execution policy"),Feedback.Chip(L("Включена", "Enabled"),Tone.Success)));
+            grid.Children.Add(Setting(L("Уменьшить анимацию", "Reduce motion"),L("Спокойные переходы", "Calmer transitions"),motion).Place(0,1));
             if(_compact){grid.ColumnDefinitions=new("*");grid.RowDefinitions=new("Auto,Auto");grid.RowSpacing=12;grid.Children[1].Place(1,0);}
             return grid;
         }
-        page.Children.Add(Section("users","Разрешения","Управление системными разрешениями",
-            Setting("Уровень привилегий по умолчанию","Запуск с правами текущего процесса",Ui.Pill("Текущий пользователь"))));
-        page.Children.Add(Section("key","Безопасное выполнение","Контроль команд перед запуском",
-            Setting("Рабочее окружение","Системная информация и характеристики компьютера",Ui.Action("Посмотреть",()=>Navigate("computer")))));
-        page.Children.Add(Section("disk","Репозитории скриптов","Источники скриптов и обновлений",
-            Setting("Основной репозиторий","Ваша локальная библиотека ScriptForge",Command("Открыть папку",()=>OpenFolderAsync(_repository.DataRoot))),
-            Setting("Добавить скрипты","Импорт файлов PowerShell в библиотеку",Command("Импортировать…",ImportAsync))));
-        page.Children.Add(Section("history","Данные и резервные копии","Версии, история запусков и восстановление",
-            Setting("Резервная копия библиотеки","Скрипты и метаданные в ZIP-архиве",Command("Создать копию…",BackupAsync)),
-            Setting("Удалённые скрипты","Восстановление из локальной корзины",Ui.Action("Открыть корзину",()=>Navigate("trash")))));
-        page.Children.Add(Section("ai","Настройки ИИ-помощника","Параметры интеллектуального помощника",
-            Setting("Модель помощника",_ai.ModelLabel,Command("Модель и настройки…",ShowAiSettingsAsync)),
-            Ui.Text(_ai.IsExternal?"Запросы отправляются на настроенный вами сервер модели.":"Встроенная модель обрабатывает запросы локально на компьютере.","muted",11.5)));
+        page.Children.Add(Section("users",L("Разрешения", "Permissions"),L("Управление системными разрешениями", "Manage system permissions"),
+            Setting(L("Уровень привилегий по умолчанию", "Default privilege level"),L("Запуск с правами текущего процесса", "Runs with the rights of the current process"),Ui.Pill(L("Текущий пользователь", "Current user")))));
+        page.Children.Add(Section("key",L("Безопасное выполнение", "Safe execution"),L("Контроль команд перед запуском", "Command review before running"),
+            Setting(L("Рабочее окружение", "Environment"),L("Системная информация и характеристики компьютера", "System information and computer specifications"),Ui.Action(L("Посмотреть", "View"),()=>Navigate("computer")))));
+        page.Children.Add(Section("disk",L("Репозитории скриптов", "Script repositories"),L("Источники скриптов и обновлений", "Script and update sources"),
+            Setting(L("Основной репозиторий", "Main repository"),L("Ваша локальная библиотека ScriptForge", "Your local ScriptForge library"),Command(L("Открыть папку", "Open folder"),()=>OpenFolderAsync(_repository.DataRoot))),
+            Setting(L("Добавить скрипты", "Add scripts"),L("Импорт файлов PowerShell в библиотеку", "Import PowerShell files into the library"),Command(L("Импортировать…", "Import…"),ImportAsync))));
+        page.Children.Add(Section("history",L("Данные и резервные копии", "Data and backups"),L("Версии, история запусков и восстановление", "Versions, run history and recovery"),
+            Setting(L("Резервная копия библиотеки", "Library backup"),L("Скрипты и метаданные в ZIP-архиве", "Scripts and metadata in a ZIP archive"),Command(L("Создать копию…", "Create backup…"),BackupAsync)),
+            Setting(L("Удалённые скрипты", "Deleted scripts"),L("Восстановление из локальной корзины", "Restore from the local trash"),Ui.Action(L("Открыть корзину", "Open trash"),()=>Navigate("trash")))));
+        page.Children.Add(Section("ai",L("Настройки ИИ-помощника", "AI assistant settings"),L("Параметры интеллектуального помощника", "Intelligent assistant options"),
+            Setting(L("Модель помощника", "Assistant model"),_ai.ModelLabel,Command(L("Модель и настройки…", "Model and settings…"),ShowAiSettingsAsync)),
+            Ui.Text(_ai.IsExternal?L("Запросы отправляются на настроенный вами сервер модели.", "Requests are sent to the model server you configured."):L("Встроенная модель обрабатывает запросы локально на компьютере.", "The built-in model processes requests locally on this computer."),"muted",11.5)));
         root.Children.Add(Ui.Scroll(page));
         var side=Ui.Stack();side.Spacing=26;
-        side.Children.Add(Ui.Text("Рабочее пространство","section",15));
+        side.Children.Add(Ui.Text(L("Рабочее пространство", "Workspace"),"section",15));
         var identity=new Grid{ColumnDefinitions=new("48,*"),ColumnSpacing=16};identity.Children.Add(new BrandMark{Width=48,Height=48,CornerRadius=new(13)});
         var identityCopy=Ui.Stack(Ui.Text("Shmonov Studio","section",13.5),Ui.Text("ScriptForge Desktop","muted",12));identityCopy.Spacing=4;identity.Children.Add(identityCopy.Place(0,1));
-        var account=Ui.Stack(identity,ReferenceUi.Metadata("computer","Платформа","Windows"),ReferenceUi.Metadata("folder","Библиотека","Локальное хранение"),ReferenceUi.Metadata("refresh","Версия","1.5.1"),Command("Открыть данные приложения",()=>OpenFolderAsync(_repository.DataRoot)));account.Spacing=20;
+        var account=Ui.Stack(identity,ReferenceUi.Metadata("computer",L("Платформа", "Platform"),"Windows"),ReferenceUi.Metadata("folder",L("Библиотека", "Library"),L("Локальное хранение", "Local storage")),ReferenceUi.Metadata("refresh",L("Версия", "Version"),"1.5.1"),Command(L("Открыть данные приложения", "Open app data"),()=>OpenFolderAsync(_repository.DataRoot)));account.Spacing=20;
         var accountCard=Ui.Card(account);Ui.Resource(accountCard,Border.BackgroundProperty,"ScSelected");side.Children.Add(accountCard);
-        side.Children.Add(Ui.Text("Безопасность","section",15));
-        var security=Ui.Card(Ui.Stack(Ui.Row(Ui.Icon("shield",21),Ui.Text("Ваши данные под контролем","section",12.5)),Ui.Text(_ai.IsExternal?"Скрипты хранятся на компьютере. Для ИИ используется сервер, указанный в настройках модели.":"Скрипты и история хранятся на вашем компьютере. Встроенный ИИ работает локально.","muted",12)));Ui.Resource(security,Border.BackgroundProperty,"ScSelected");side.Children.Add(security);
-        var checks=Ui.Stack();foreach(var line in new[]{"Локальное выполнение скриптов","Проверка синтаксиса по запросу","История версий при изменении","Подтверждение применения правок ИИ"}){var icon=Ui.Icon("ok",16);Ui.Resource(icon,Lucide.Avalonia.LucideIcon.ForegroundProperty,"ScSuccess");checks.Children.Add(Ui.Row(icon,Ui.Text(line,"soft",12)));}checks.Spacing=16;side.Children.Add(checks);
-        side.Children.Add(ReferenceUi.Line());side.Children.Add(Ui.Text("Системная информация","section",15));
-        side.Children.Add(Ui.Stack(ReferenceUi.Metadata("computer","Версия приложения","v1.5.1"),ReferenceUi.Metadata("disk","Скриптов в каталоге",_library.Entries.Count.ToString()),ReferenceUi.Metadata("window","Платформа",Environment.OSVersion.VersionString),ReferenceUi.Metadata("cpu","Архитектура",System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString())));
-        side.Children.Add(Ui.WithIcon(Command("Журнал приложения",()=>OpenFolderAsync(Path.GetDirectoryName(_log.Path)!)),"document"));
+        side.Children.Add(Ui.Text(L("Безопасность", "Security"),"section",15));
+        var security=Ui.Card(Ui.Stack(Ui.Row(Ui.Icon("shield",21),Ui.Text(L("Ваши данные под контролем", "Your data stays under your control"),"section",12.5)),Ui.Text(_ai.IsExternal?L("Скрипты хранятся на компьютере. Для ИИ используется сервер, указанный в настройках модели.", "Scripts are stored on this computer. AI uses the server specified in the model settings."):L("Скрипты и история хранятся на вашем компьютере. Встроенный ИИ работает локально.", "Scripts and history are stored on your computer. The built-in AI runs locally."),"muted",12)));Ui.Resource(security,Border.BackgroundProperty,"ScSelected");side.Children.Add(security);
+        var checks=Ui.Stack();foreach(var line in new[]{L("Локальное выполнение скриптов", "Local script execution"),L("Проверка синтаксиса по запросу", "Syntax check on demand"),L("История версий при изменении", "Version history on every change"),L("Подтверждение применения правок ИИ", "Confirmation before applying AI edits")}){var icon=Ui.Icon("ok",16);Ui.Resource(icon,Lucide.Avalonia.LucideIcon.ForegroundProperty,"ScSuccess");checks.Children.Add(Ui.Row(icon,Ui.Text(line,"soft",12)));}checks.Spacing=16;side.Children.Add(checks);
+        side.Children.Add(ReferenceUi.Line());side.Children.Add(Ui.Text(L("Системная информация", "System information"),"section",15));
+        side.Children.Add(Ui.Stack(ReferenceUi.Metadata("computer",L("Версия приложения", "App version"),"v1.5.1"),ReferenceUi.Metadata("disk",L("Скриптов в каталоге", "Scripts in catalog"),_library.Entries.Count.ToString()),ReferenceUi.Metadata("window",L("Платформа", "Platform"),Environment.OSVersion.VersionString),ReferenceUi.Metadata("cpu",L("Архитектура", "Architecture"),System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString())));
+        side.Children.Add(Ui.WithIcon(Command(L("Журнал приложения", "Application log"),()=>OpenFolderAsync(Path.GetDirectoryName(_log.Path)!)),"document"));
         root.Children.Add(ReferenceUi.Side(Ui.Scroll(side),24).Place(0,1));return root;
     }
 }

@@ -11,7 +11,18 @@
     "displayname",
     "csv"
   ],
-  "Translations": {},
+  "Translations": {
+    "ru": {
+      "Name": "AD DisplayName Audit",
+      "Description": "Проверяет пользователей AD на пустой или подозрительный DisplayName и сохраняет результаты в CSV.",
+      "Notes": "Хорошая основа для модуля проверки данных в AD. Можно расширить проверкой пробелов, отчества и OU."
+    },
+    "en": {
+      "Name": "AD DisplayName Audit",
+      "Description": "Checks AD users for an empty or suspicious DisplayName and saves the results to CSV.",
+      "Notes": "A good base for an AD data quality module. Can be extended with checks for spaces, middle names and OUs."
+    }
+  },
   "Favorite": false,
   "Created": "2026-10-20T12:00:00",
   "Updated": "2026-10-20T17:48:24.4304527+03:00"
