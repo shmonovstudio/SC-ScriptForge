@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -38,7 +39,12 @@ internal static partial class Checks
             new MainWindow.AutomationScenario{Name="Проверка служб Windows",Description="Контроль состояния критических служб",Time="12:00",Steps=[scripts[4].Id]}};
         File.WriteAllText(Path.Combine(data,"automation.json"),JsonSerializer.Serialize(scenarios));
         var history=new RunHistoryStore(data);for(var i=0;i<24;i++)await history.RecordAsync(new(scripts[i%scripts.Count].Id,DateTimeOffset.Now-TimeSpan.FromMinutes(i*45),TimeSpan.FromSeconds(12+i*7),i%7==3?RunOutcome.Failed:i%9==2?RunOutcome.Stopped:RunOutcome.Success,i%7==3?1:0));
-        using var services=Bootstrap.CreateServices(data,_worker,installBundledScripts:false);var window=services.GetRequiredService<MainWindow>();window.Show();window.Width=1370;window.Height=990;
+        using var services=Bootstrap.CreateServices(data,_worker,installBundledScripts:false);
+        var window=services.GetRequiredService<MainWindow>();
+        var appVersion=FileVersionInfo.GetVersionInfo(typeof(MainWindow).Assembly.Location).ProductVersion!.Split('+')[0];
+        var titleStatus=window.FindControl<TextBlock>("StatusText")!;
+        Check(titleStatus.Text?.EndsWith($" · v{appVersion}",StringComparison.Ordinal)==true,"startup title shows the built product version");
+        window.Show();window.Width=1370;window.Height=990;
         await WaitUntil(()=>window.Library.Entries.Count==samples.Length,TimeSpan.FromSeconds(20));await window.Library.PendingSearch;
         var ai=services.GetRequiredService<AiAssistantViewModel>();
         void Capture(string name)
@@ -59,10 +65,17 @@ internal static partial class Checks
         }
         try
         {
+            await WaitUntil(()=>!window.Library.IsLoading && !window.Library.IsSearching,TimeSpan.FromSeconds(5));
+            Check(titleStatus.Text?.EndsWith($" · v{appVersion}",StringComparison.Ordinal)==true,"title retains the built product version after loading scripts");
             foreach(var section in new[]{"home","library","history","automation","settings","ai"})
             {
                 window.Navigate(section);await window.Library.PendingSearch;if(section=="library")window.Library.Select(system.Id);await Task.Delay(450);Capture(section+"-1370-light");
                 Check(window.GetVisualDescendants().OfType<Control>().Any(c=>c.Name==(section switch{"home"=>"HomePage","library"=>"LibraryPage","history"=>"HistoryPage","automation"=>"AutomationPage","settings"=>"SettingsPage",_=>"AiAssistantPage"})),section+" renders its separate page");
+                if(section=="settings")
+                {
+                    var settingsText=Named<Control>(window,"SettingsPage").GetVisualDescendants().OfType<TextBlock>().Select(t=>t.Text).ToArray();
+                    Check(settingsText.Contains(appVersion) && settingsText.Contains($"v{appVersion}"),"both settings cards show the built product version");
+                }
             }
             window.Navigate("library");await window.Library.PendingSearch;window.Library.Select(system.Id);await Task.Delay(100);
             Check(Named<ContentControl>(window,"ScriptDetails").GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==system.Name),"selected script populates the permanent detail panel");

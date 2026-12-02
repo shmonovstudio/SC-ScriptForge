@@ -27,7 +27,7 @@
      <Border x:Name="TitleStatus" Classes="titleStatus" VerticalAlignment="Center">
       <StackPanel Orientation="Horizontal" Spacing="7">
        <Border x:Name="StatusDot" Background="#2AC5AC" Width="6" Height="6" CornerRadius="3" VerticalAlignment="Center"/>
-       <TextBlock x:Name="StatusText" Text="Локальная библиотека · v1.5.1" Classes="muted" FontSize="11" VerticalAlignment="Center"/>
+       <TextBlock x:Name="StatusText" Classes="muted" FontSize="11" VerticalAlignment="Center"/>
       </StackPanel>
      </Border>
      <Button x:Name="ThemeButton" Classes="ghost iconAction" WindowDecorationProperties.ElementRole="User" AutomationProperties.Name="Сменить тему">
