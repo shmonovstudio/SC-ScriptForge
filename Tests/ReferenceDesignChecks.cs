@@ -101,7 +101,14 @@ internal static partial class Checks
             window.Navigate("ai");await Task.Delay(200);Check(!ai.IsModelLoaded,"viewing the redesigned AI screen does not load a model");
             Check(!window.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>().Any(b=>b.IsEffectivelyVisible),"AI environment sidebar has no visible scrollbar chrome");
             Click(Named<Button>(window,"AiExample_0"));Check(ai.Instruction.Length>10,"AI example fills the functional composer");
-            Check(window.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="AiModelSettings"&&b.IsEffectivelyVisible),"AI model settings remain accessible in the environment panel");
+            var aiPage = Named<AiAssistantView>(window,"AiAssistantPage");
+            var modelButton = Named<Button>(window,"AiModelSettings");
+            Check(modelButton.IsEffectivelyVisible && modelButton.IsEffectivelyEnabled &&
+                modelButton.TranslatePoint(default,aiPage) is { } topLeft && topLeft.X >= 0 && topLeft.Y >= 0 &&
+                modelButton.TranslatePoint(new Point(modelButton.Bounds.Width,modelButton.Bounds.Height),aiPage) is { } bottomRight &&
+                bottomRight.X <= aiPage.Bounds.Width && bottomRight.Y <= aiPage.Bounds.Height &&
+                !modelButton.GetVisualAncestors().TakeWhile(ancestor => ancestor != aiPage).OfType<ScrollViewer>().Any(),
+                "AI model settings are visible at the minimum window size and stay outside the scrolling content");
             Check(!window.GetVisualDescendants().Any(v=>!double.IsFinite(v.Bounds.Width)||!double.IsFinite(v.Bounds.Height)),"redesigned UI bounds remain finite");
             if(native)
             {

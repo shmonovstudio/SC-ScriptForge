@@ -20,7 +20,7 @@ public sealed class ScriptExecutionService(string dataRoot)
         if (request.BypassOnce && (await new ExecutionPolicyService().ReadAsync(request.Engine, cancellationToken).ConfigureAwait(false)).IsManaged)
             throw new InvalidOperationException(L("Политика PowerShell управляется организацией. Bypass для процесса не отменяет это ограничение.", "The PowerShell policy is managed by your organization. A process-level Bypass does not lift this restriction."));
         var actualFingerprint = await Task.Run(() => ScriptParameterService.Fingerprint(request.ScriptPath), cancellationToken).ConfigureAwait(false);
-        if (actualFingerprint != request.Fingerprint) throw new InvalidOperationException(L("Скрипт изменился. Обновите параметры перед запуском.", "The script has changed. Refresh the parameters before running."));
+        if (actualFingerprint != request.Fingerprint) throw new ScriptSourceChangedException(L("Скрипт изменился. Обновите параметры перед запуском.", "The script has changed. Refresh the parameters before running."));
         var runDirectory = Path.Combine(dataRoot, "Runs", DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(runDirectory);
         var payloadPath = Path.Combine(runDirectory, "parameters.json");
@@ -152,3 +152,5 @@ public sealed class ScriptExecutionService(string dataRoot)
         return new(line.Length > 16_000 ? line[..16_000] + " …" : line, isError) { PreviewLimited = line.Length > 16_000 };
     }
 }
+
+public sealed class ScriptSourceChangedException(string message) : InvalidOperationException(message);

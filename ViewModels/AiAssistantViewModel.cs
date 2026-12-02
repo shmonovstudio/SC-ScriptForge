@@ -147,7 +147,7 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
     /// <summary>Новый скрипт от ИИ, ещё не сохранённый в библиотеку.</summary>
     public AiNewScript? NewScript { get => _newScript; private set { if (Set(ref _newScript,value)) { Raise(nameof(HasNewScript)); Raise(nameof(CanSaveNewScript)); Raise(nameof(Validation)); RaiseIntent(); } } }
     public bool HasNewScript => NewScript is not null;
-    public bool CanSaveNewScript => !IsBusy && NewScript is not null;
+    public bool CanSaveNewScript => !IsBusy && NewScript is { SyntaxValid: true };
     private string _lastDraft = "";
     public event Action<ScriptEntry>? ScriptCreated;
     private void ClearProposal() { Proposal = null; Draft = ""; }
@@ -268,7 +268,7 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
                 if (task.Change == AiChangeKind.NewScript) script = await _service.DraftAsync(result,cancellation.Token);
                 else proposal = await _service.ProposeAsync(task,context,scope,firstLine,lastLine,result,cancellation.Token);
                 if (script is not { SyntaxValid: false } && proposal is not { IsValid: false } || repairs == MaximumRepairs) break;
-                var repair = await _service.RepairRequestAsync(task,context,scope,firstLine,lastLine,result.Replacement,maximum,cancellation.Token,proposal?.DependencyErrors,error,instruction);
+                var repair = await _service.RepairRequestAsync(task,context,scope,firstLine,lastLine,script?.Code ?? result.Replacement,maximum,cancellation.Token,proposal?.DependencyErrors,error,instruction);
                 if (repair is null) break;
                 repairs++; var attempt = repairs;
                 var repaired = ScriptAiService.Parse(await StreamAsync(repair,json =>
@@ -285,12 +285,12 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
                 var valid = script?.SyntaxValid ?? proposal?.IsValid ?? true;
                 Answer = (result.Answer.TrimEnd() + L("\n\n**Проверка синтаксиса и вызовов:** ", "\n\n**Syntax and call check:** ") + (valid
                     ? L("предварительная проверка первого варианта нашла ошибки — модель доработала предложение. ", "the preliminary check of the first version found errors — the model refined the proposal. ") + string.Join(' ',notes)
-                    : L("после трёх вариантов проверка всё ещё находит ошибки. Предложение нельзя сохранить; подробности ниже.", "after three versions the check still finds errors. The proposal cannot be saved; see the details below."))).Trim();
+                    : L("после попыток исправления проверка всё ещё находит ошибки. Подробности доступны в проверке кода.", "the check still finds errors after the repair attempts. See the code check for details."))).Trim();
             }
             if (task.Change == AiChangeKind.NewScript)
             {
                 NewScript = script; Draft = script!.Code; _lastDraft = script.Code;
-                if (string.IsNullOrWhiteSpace(Answer)) Answer = script.Summary.Length > 0 ? script.Summary : L("Скрипт готов.", "Script ready.");
+                if (string.IsNullOrWhiteSpace(Answer)) Answer = script.SyntaxValid && script.Summary.Length > 0 ? script.Summary : script.Validation;
                 if (_currentTurn is not null) _currentTurn.Answer = Answer;
             }
             else { Proposal = proposal; if (proposal is null) Draft = ""; }
@@ -302,13 +302,13 @@ public sealed class AiAssistantViewModel : ObservableObject, IDisposable
                 _fixHistory.Add(new("assistant", Bounded(L("Предыдущее предложение (сам факт применения и успех запуска не подтверждены):\n", "Previous proposal (whether it was applied and the run succeeded is not confirmed):\n") + result.Answer + "\n" + result.Replacement)));
             }
             if (task.Change is AiChangeKind.None or AiChangeKind.NewScript) Remember(task,instruction,result.Answer);
-            Status = NewScript is not null && task.Change == AiChangeKind.NewScript ? (NewScript.SyntaxValid ? L("Скрипт готов. Посмотрите код и сохраните в библиотеку.", "Script ready. Review the code and save it to the library.") : L("Скрипт готов, но Parser нашёл ошибки — напишите «исправь ошибки».", "Script ready, but the Parser found errors — type “fix the errors”."))
+            Status = script is not null ? (script.SyntaxValid ? L("Скрипт прошёл проверку синтаксиса. Посмотрите код и сохраните в библиотеку.", "The script passed the syntax check. Review the code and save it to the library.") : L("В черновике остались ошибки синтаксиса. Сохранение недоступно.", "The draft still has syntax errors. Saving is disabled."))
                 : Proposal is null ? (task.Id == "fix" ? L("Модель не предложила изменений. Причина ошибки выполнения не подтверждена; проверьте объяснение.", "The model suggested no changes. The cause of the run error was not confirmed; check the explanation.") : L("Готово · ", "Done · ") + watch.Elapsed.ToString(@"mm\:ss"))
                 : Proposal.IsValid ? (task.Id == "fix" ? L("Исправление прошло предварительную проверку. Сохранить изменения? Выполнение ещё не проверялось.", "The fix passed the preliminary check. Save the changes? Execution has not been tested yet.") : L("Сохранить изменения в скрипт? Посмотрите их и подтвердите.", "Save changes to the script? Review and confirm them."))
                 : L("Проверка предложения обнаружила ошибки; сохранение заблокировано. Подробности — в проверке кода.", "The proposal check found errors; saving is blocked. See the details in the code check.");
             if (task.Id is "error" or "audit" or "ask" && context is not null && ContainsFix(result.Answer))
             { SetSuggestedFix(result.Answer); Status = L("SC AI предложил исправление. Применить его к скрипту?", "SC AI suggested a fix. Apply it to the script?"); }
-            _currentTurn!.Completion = L("Готово · ", "Done · ") + watch.Elapsed.ToString(@"mm\:ss");
+            _currentTurn!.Completion = script is { SyntaxValid: false } ? Status : L("Готово · ", "Done · ") + watch.Elapsed.ToString(@"mm\:ss");
             _log.Event("ai.completed");
         }
         catch (OperationCanceledException)

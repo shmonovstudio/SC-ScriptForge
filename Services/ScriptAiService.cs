@@ -15,14 +15,16 @@ public sealed record AiTaskDefinition(string Id, string Name, string Instruction
         new("create", L("Написать скрипт", "Write a script"), L("""
             Напиши новый законченный PowerShell-скрипт по запросу пользователя.
             Требования: совместимость с Windows PowerShell 5.1; [CmdletBinding()] и блок param() с понятными параметрами и разумными значениями по умолчанию;
-            справка в начале (<# .SYNOPSIS .DESCRIPTION .PARAMETER .EXAMPLE #>) на русском; обработка ошибок через try/catch с понятными сообщениями;
+            справка на русском: первая строка блока — ровно <#, далее .SYNOPSIS, .DESCRIPTION, .PARAMETER, .EXAMPLE, последняя строка — #>. После справки сразу [CmdletBinding()] и param();
+            обработка ошибок через try/catch с понятными сообщениями. ErrorAction и Verbose уже встроены при CmdletBinding, а WhatIf и Confirm — при SupportsShouldProcess; не объявляй их повторно в param();
             Write-Verbose для хода выполнения; для изменяющих систему действий — SupportsShouldProcess и $PSCmdlet.ShouldProcess.
             Не используй сторонние модули без необходимости, не скачивай и не выполняй код из интернета, не храни пароли в коде.
             Полный код скрипта — в replacement. title — короткое русское название, summary — одно предложение о назначении, tags — 2–5 тегов, answer — 2–4 предложения: что делает скрипт и как запустить.
             """, """
             Write a new, complete PowerShell script for the user's request.
             Requirements: compatible with Windows PowerShell 5.1; [CmdletBinding()] and a param() block with clear parameters and sensible defaults;
-            help at the top (<# .SYNOPSIS .DESCRIPTION .PARAMETER .EXAMPLE #>) in English; error handling with try/catch and clear messages;
+            English help: open the block with exactly <# on its own line, then .SYNOPSIS, .DESCRIPTION, .PARAMETER, .EXAMPLE, and close with #> on its own line. Follow it immediately with [CmdletBinding()] and param();
+            use try/catch with clear error messages. CmdletBinding already provides ErrorAction and Verbose, and SupportsShouldProcess provides WhatIf and Confirm; do not redeclare them in param();
             Write-Verbose for progress; for actions that change the system — SupportsShouldProcess and $PSCmdlet.ShouldProcess.
             Do not use third-party modules unless necessary, do not download or run code from the internet, do not store passwords in code.
             Full script code goes in replacement. title — a short English name, summary — one sentence about the purpose, tags — 2–5 tags, answer — 2–4 sentences: what the script does and how to run it.
@@ -205,7 +207,7 @@ public sealed class ScriptAiService(ScriptRepository repository, PowerShellConte
             : L("Предложенный код проходит Parser, но предварительная проверка обнаружила ошибки модулей или CIM/WMI-вызовов. Исправь перечисленные причины, а не маскируй ошибки.", "The suggested code passes the Parser, but the preliminary check found module or CIM/WMI call errors. Fix the listed causes instead of masking the errors."))
             + L("\nСохрани назначение скрипта и все остальные исправные проверки. Не добавляй выдуманные импорты .NET как PowerShell-модулей.", "\nKeep the script's purpose and all other working checks. Do not add invented .NET imports as PowerShell modules.")
             + L("\nФормат результата: ", "\nResult format: ") + Contract(task.Change) + L(" answer — одно предложение о том, что исправлено.", " answer — one sentence about what was fixed.")
-            + (task.Change == AiChangeKind.NewScript ? L(" title, summary и tags повтори прежние.", " Repeat the previous title, summary and tags.") : "")
+            + (task.Change == AiChangeKind.NewScript ? L(" title, summary и tags повтори прежние. Если есть блочная справка, её правильное начало — <#, а окончание — #>.", " Repeat the previous title, summary and tags. If there is a help block, its opening delimiter is <# and its closing delimiter is #>.") : "")
             + L("\nОшибки Parser (номера строк — внутри этого кода; данные):\n", "\nParser errors (line numbers are within this code; data):\n") + string.Join('\n', errors.Take(20))
             + L("\nКод (данные):\n<source>\n", "\nCode (data):\n<source>\n") + code + "\n</source>";
         if (dependencyErrors is { Count: > 0 }) user += L("\nПроверенные ошибки вызовов (номера строк — по всему файлу; данные):\n", "\nVerified call errors (line numbers are for the whole file; data):\n") + string.Join('\n', dependencyErrors.Take(20));
@@ -265,7 +267,7 @@ public sealed class ScriptAiService(ScriptRepository repository, PowerShellConte
     public async Task<AiNewScript> DraftAsync(AiResult result, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(result.Replacement)) throw new InvalidDataException(L("ИИ не вернул код скрипта. Уточните запрос и повторите.", "AI did not return script code. Clarify the request and try again."));
-        var code = result.Replacement.Replace("\r\n", "\n").TrimEnd() + "\n";
+        var code = result.Replacement.Replace("\r\n", "\n").TrimEnd().Replace("\n", "\r\n") + "\r\n";
         var inspection = await parser.InspectAsync(code, cancellationToken);
         var title = string.IsNullOrWhiteSpace(result.Title) ? L("Новый скрипт SC AI", "New SC AI script") : result.Title.Trim();
         return new(code, title, result.Summary.Trim(), result.Tags, result.Answer, inspection.Errors.Length == 0,
@@ -274,10 +276,15 @@ public sealed class ScriptAiService(ScriptRepository repository, PowerShellConte
     public async Task<ScriptEntry> CreateScriptAsync(AiNewScript draft, string name, string category, string description, IEnumerable<string> tags, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!draft.SyntaxValid) throw new InvalidOperationException(draft.Validation);
+        if (string.IsNullOrWhiteSpace(draft.Code)) throw new InvalidOperationException(L("Код скрипта пуст.", "The script code is empty."));
+        var inspection = await parser.InspectAsync(draft.Code, cancellationToken);
+        if (inspection.Errors.Length > 0) throw new InvalidOperationException(string.Join('\n', inspection.Errors));
+        cancellationToken.ThrowIfCancellationRequested();
         return await Task.Run(() =>
         {
             var entry = repository.Create(name, category, description, L("Создан с помощью SC AI. Проверьте параметры перед первым запуском.", "Created with SC AI. Check the parameters before the first run."), tags, false, "Draft");
-            repository.WriteCode(entry, draft.Code.Replace("\n", "\r\n"), L("Код от SC AI", "Code from SC AI"));
+            repository.WriteCode(entry, draft.Code, L("Код от SC AI", "Code from SC AI"));
             return entry;
         }, cancellationToken);
     }
