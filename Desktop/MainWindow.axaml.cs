@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Automation;
@@ -25,6 +26,10 @@ namespace SC.ScriptForge;
 
 public sealed partial class MainWindow : Window
 {
+    private static readonly string AppVersion = typeof(MainWindow).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]
+        ?? typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+
     private readonly ScriptRepository _repository;
     private readonly LibraryViewModel _library;
     private readonly ComputerViewModel _computer;
@@ -73,6 +78,7 @@ public sealed partial class MainWindow : Window
         try { _elevated = privilege.IsProcessElevated(); }
         catch (Exception e) { _log.Failure("token.read", e); }
         ApplyLanguageText();
+        this.FindControl<TextBlock>("StatusText")!.Text = L($"Локальная библиотека · v{AppVersion}", $"Local library · v{AppVersion}");
         this.FindControl<Button>("SidebarRefresh")!.Click += async (_, _) => await GuardAsync("refresh", async () => { await _library.RefreshAsync(); Notify(L("Библиотека обновлена.", "Library refreshed.")); });
         _ai.ScriptCreated += entry => Dispatcher.UIThread.Post(() => Notify(L($"«{entry.DisplayName}» сохранён в библиотеку · категория {entry.Category}. Откройте «Скрипты», чтобы запустить его.", $"“{entry.DisplayName}” saved to the library · category {entry.Category}. Open “Scripts” to run it.")));
         this.FindControl<Button>("ThemeButton")!.Click += (_, _) => ToggleTheme();
@@ -181,7 +187,7 @@ public sealed partial class MainWindow : Window
     }
     private void LibraryChanged(object? sender, PropertyChangedEventArgs e)
     {
-        this.FindControl<TextBlock>("StatusText")!.Text = _library.IsLoading ? L("Обновляем библиотеку…", "Refreshing the library…") : _library.IsSearching ? L("Ищем…", "Searching…") : L($"Скриптов: {_library.Entries.Count} · v1.5.1", $"Scripts: {_library.Entries.Count} · v1.5.1");
+        this.FindControl<TextBlock>("StatusText")!.Text = _library.IsLoading ? L("Обновляем библиотеку…", "Refreshing the library…") : _library.IsSearching ? L("Ищем…", "Searching…") : L($"Скриптов: {_library.Entries.Count} · v{AppVersion}", $"Scripts: {_library.Entries.Count} · v{AppVersion}");
         this.FindControl<Border>("StatusDot")!.Background = Brush.Parse(_library.IsLoading || _library.IsSearching ? "#E0A93B" : "#2AC5AC");
         if (e.PropertyName == nameof(LibraryViewModel.Entries) && _section is "home" or "categories") Render();
     }
