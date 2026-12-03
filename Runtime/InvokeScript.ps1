@@ -68,7 +68,7 @@ try {
             $properties = if ($item -is [System.Collections.IDictionary]) { @($item.Keys | Select-Object -First 24) } else { @($item.PSObject.Properties | Where-Object { $_.MemberType -match 'Property' } | Select-Object -First 24 | ForEach-Object { $_.Name }) }
             foreach ($name in $properties) {
                 try { $value = if ($item -is [System.Collections.IDictionary]) { $item[$name] } else { $item.$name }; $fields += @{ name = [string]$name; value = (Format-ForgeValue $value) } }
-                catch { $fields += @{ name = [string]$name; value = 'Не удалось прочитать' } }
+                catch { $fields += @{ name = [string]$name; value = $(if ($env:SC_SCRIPTFORGE_LANGUAGE -eq 'en') { 'Could not read' } else { 'Не удалось прочитать' }) } }
             }
             if (($item -is [System.Collections.IDictionary] -and $item.Count -gt 24) -or @($item.PSObject.Properties | Where-Object { $_.MemberType -match 'Property' } | Select-Object -First 25).Count -gt 24) { $script:ForgePreviewLimited = $true }
             $filePath = if ($item -is [System.IO.FileInfo]) { $item.FullName } else { '' }

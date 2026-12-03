@@ -106,10 +106,19 @@ public sealed class AppUpdateService(HttpClient http, Version currentVersion, st
             sha256 = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
         }
         var zip = Path.Combine(root, release.AssetName);
+        // A package left by an earlier attempt is reused only if it is the published one; DownloadAsync never
+        // overwrites an existing file and would otherwise ask to choose another folder, which the user cannot do here.
+        if (File.Exists(zip) && !await HasHashAsync(zip, sha256, cancellationToken)) File.Delete(zip);
         await AiInstaller.DownloadAsync(release.DownloadUrl, zip, release.Size, sha256, release.AssetName, progress, cancellationToken);
         var app = Path.Combine(root, "app");
         await Task.Run(() => Extract(zip, app), cancellationToken);
         return app;
+    }
+
+    private static async Task<bool> HasHashAsync(string file, string sha256, CancellationToken cancellationToken)
+    {
+        await using var input = File.OpenRead(file);
+        return Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(input, cancellationToken)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
     }
 
     public static void Extract(string zip, string destination)
@@ -151,14 +160,22 @@ public sealed class AppUpdateService(HttpClient http, Version currentVersion, st
         var elevate = !CanWrite(installation);
         var info = new ProcessStartInfo(updater)
         {
-            Arguments = string.Join(' ', new[] { ApplyArgument, Environment.ProcessId.ToString(), stagedApp, installation }.Select(Quote)),
+            Arguments = string.Join(' ', new[] { ApplyArgument, Environment.ProcessId.ToString(), stagedApp, installation }.Select(QuoteArgument)),
             UseShellExecute = elevate, Verb = elevate ? "runas" : "", WorkingDirectory = updaterFolder, CreateNoWindow = true
         };
         try { Process.Start(info); }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { throw new OperationCanceledException(L("Обновление отменено: не получены права администратора.", "Update cancelled: administrator rights were not granted.")); }
     }
 
-    private static string Quote(string value) => "\"" + value.TrimEnd('\\') + "\"";
+    /// <summary>
+    /// Quotes one command-line argument for CommandLineToArgvW. Backslashes before the closing quote are doubled,
+    /// so a folder such as AppContext.BaseDirectory or a drive root "D:\" keeps its meaning (trimming them turned "D:\" into the relative "D:").
+    /// </summary>
+    public static string QuoteArgument(string value)
+    {
+        var trailing = value.Length - value.TrimEnd('\\').Length;
+        return "\"" + value.Replace("\"", "\\\"") + new string('\\', trailing) + "\"";
+    }
 
     private static bool CanWrite(string folder)
     {
@@ -178,6 +195,9 @@ public sealed class AppUpdateService(HttpClient http, Version currentVersion, st
             Apply(staged, installation);
             File.AppendAllText(log, $"{DateTime.Now:O} updated {installation}{Environment.NewLine}");
             try { Directory.Delete(staged, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            // The applied package (tens of megabytes) is not needed any more; keep only the log.
+            foreach (var package in Directory.EnumerateFiles(Path.GetDirectoryName(log)!, "*.zip*"))
+                try { File.Delete(package); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         catch (Exception e)
         {
@@ -188,7 +208,7 @@ public sealed class AppUpdateService(HttpClient http, Version currentVersion, st
         if (File.Exists(executable))
         {
             // An elevated updater starts the app through Explorer so it runs with the user's normal rights.
-            if (Environment.IsPrivilegedProcess) Process.Start(new ProcessStartInfo("explorer.exe", Quote(executable)) { UseShellExecute = false });
+            if (Environment.IsPrivilegedProcess) Process.Start(new ProcessStartInfo("explorer.exe", QuoteArgument(executable)) { UseShellExecute = false });
             else Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = installation });
         }
         return 0;

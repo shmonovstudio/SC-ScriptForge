@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,9 @@ using ShmonovStudio.AI;
 
 internal static partial class Checks
 {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+    [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
+
     private sealed class StubHandler(HttpStatusCode status, string body) : HttpMessageHandler
     {
         public HttpRequestMessage? Request { get; private set; }
@@ -61,11 +65,25 @@ internal static partial class Checks
         }
         var version = new Version(99, 0, Random.Shared.Next(1, 100_000));
         var release = new AppRelease(version, "v" + version, AppUpdateService.AssetNameFor(version), "", zipBytes.Length, Convert.ToHexString(SHA256.HashData(zipBytes)), null, "");
+        // A different package left by an earlier attempt is replaced instead of blocking the update.
+        var stale = Path.Combine(AppUpdateService.StagingRoot, version.ToString(3), release.AssetName);
+        Directory.CreateDirectory(Path.GetDirectoryName(stale)!); File.WriteAllText(stale, "stale package from an earlier attempt");
         string staged;
         await using (var server = new DownloadServer(zipBytes))
             staged = await new AppUpdateService(new HttpClient(), current).PrepareAsync(release with { DownloadUrl = server.Url });
         Check(File.ReadAllText(Path.Combine(staged, "SC.ScriptForge.exe")) == "new exe" && File.Exists(Path.Combine(staged, "Licenses", "app.txt"))
             && !Directory.Exists(Path.Combine(staged, "Data")) && !Directory.Exists(Path.Combine(staged, "AI")), "the verified release is unpacked without Data and AI folders");
+        Check(File.Exists(stale) && SHA256.HashData(File.ReadAllBytes(stale)).SequenceEqual(SHA256.HashData(zipBytes)), "a stale package from an earlier attempt is replaced by the verified download");
+
+        // The applier receives folders exactly as given, including a trailing backslash and a drive root.
+        string[] Parsed(string commandLine)
+        {
+            var pointer = CommandLineToArgvW("x.exe " + commandLine, out var count);
+            try { return Enumerable.Range(1, count - 1).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))!).ToArray(); }
+            finally { LocalFree(pointer); }
+        }
+        string[] arguments = [@"D:\", @"C:\Program Files\SC ScriptForge\", @"C:\Temp\SC ScriptForge Update\1.8.0\app", "plain"];
+        Check(Parsed(string.Join(' ', arguments.Select(AppUpdateService.QuoteArgument))).SequenceEqual(arguments), "updater arguments keep drive roots and trailing backslashes");
 
         // Applying keeps the user's library and models and leaves unrelated files alone.
         var installation = Fixture("update-install");

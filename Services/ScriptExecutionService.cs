@@ -11,6 +11,8 @@ namespace SC.ScriptForge.Services;
 /// <summary>Explicit local execution. Values travel through a JSON file and a fixed splatting wrapper.</summary>
 public sealed class ScriptExecutionService(string dataRoot)
 {
+    private static readonly TimeSpan OutputDrainGrace = TimeSpan.FromSeconds(5);
+
     public async Task<ScriptRunResult> RunAsync(ScriptExecutionRequest request, IProgress<ScriptOutput>? output = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -83,7 +85,16 @@ public sealed class ScriptExecutionService(string dataRoot)
             }
             var stdout = ReadAsync(process.StandardOutput, false);
             var stderr = ReadAsync(process.StandardError, true);
-            try { await Task.WhenAll(process.WaitForExitAsync(deadline.Token), stdout, stderr).ConfigureAwait(false); }
+            var readers = Task.WhenAll(stdout, stderr);
+            try
+            {
+                await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+                // A descendant that inherited the output pipes keeps them open after the script has finished.
+                // Descendants never outlive a run (the job kills them on close), so end them now instead of
+                // waiting for the deadline and reporting a finished script as timed out.
+                if (await Task.WhenAny(readers, Task.Delay(OutputDrainGrace, deadline.Token)).ConfigureAwait(false) != readers) job.Terminate();
+                await readers.ConfigureAwait(false);
+            }
             catch (OperationCanceledException)
             {
                 cancelled = cancellationToken.IsCancellationRequested;
@@ -91,6 +102,9 @@ public sealed class ScriptExecutionService(string dataRoot)
                 job.Terminate();
                 try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
                 await process.WaitForExitAsync().ConfigureAwait(false);
+                // The readers still hold the log and the gate: let them stop before both are disposed.
+                try { await readers.WaitAsync(OutputDrainGrace).ConfigureAwait(false); }
+                catch (Exception e) when (e is OperationCanceledException or TimeoutException or IOException or ObjectDisposedException) { }
             }
             await log.FlushAsync().ConfigureAwait(false);
             stopwatch.Stop();

@@ -226,6 +226,12 @@ public sealed partial class MainWindow : Window
         catch (Exception e) { ShowError(operation, e); }
         finally { _busy = false; }
     }
+    /// <summary>Last line of defence for exceptions that escaped an unguarded async UI handler.</summary>
+    public void ReportUnexpectedError(Exception e)
+    {
+        try { ShowError("ui.unhandled", e); }
+        catch (Exception) { _log.Failure("ui.unhandled", e); }
+    }
     private void ShowError(string operation, Exception e) { _log.Failure(operation, e); var error = OperationError.From(e); Notify(error.Message + " " + error.Action); }
     public void Notify(string message) { this.FindControl<TextBlock>("NoticeText")!.Text = message; var notice = this.FindControl<Border>("Notice")!; notice.IsVisible = true; _ = Motion.RevealAsync(notice, 180, 5); }
     private Control Header(string title, string description, params Control[] actions)
@@ -395,7 +401,7 @@ public sealed partial class MainWindow : Window
             case Key.T when e.Source is not TextBox: ToggleTheme(); break;
             case Key.N: await GuardAsync("create", CreateAsync); break;
             case Key.I: await GuardAsync("import", ImportAsync); break;
-            case Key.R: if (_section == "computer") await _computer.RefreshAsync(); else await _library.RefreshAsync(); break;
+            case Key.R: await GuardAsync("refresh", () => _section == "computer" ? _computer.RefreshAsync() : _library.RefreshAsync()); break;
             case Key.Z when e.Source is not TextBox: await GuardAsync("undo", async () => { _deletions.Undo(); await _library.RefreshAsync(); Render(); }); break;
             case Key.D1: Navigate("home"); break; case Key.D2: Navigate("library"); break; case Key.D3: Navigate("ai"); break; case Key.D4: Navigate("computer"); break;
             case Key.E when _library.SelectedEntry is { } edit: await GuardAsync("edit", () => EditCodeAsync(edit)); break;

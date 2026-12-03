@@ -72,8 +72,7 @@ public sealed class ScriptRepository
             var assembly = typeof(ScriptRepository).Assembly;
             var resources = assembly.GetManifestResourceNames();
             var ledgerPath = Path.Combine(DataRoot, ".bundled-scripts.json");
-            var installed = File.Exists(ledgerPath)
-                ? JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(ledgerPath)) ?? new() : new HashSet<string>();
+            var installed = ReadLedger(ledgerPath);
             foreach (var resource in resources.Where(n => n.StartsWith(prefix, StringComparison.Ordinal) && n.EndsWith(".ps1", StringComparison.Ordinal)))
             {
                 var relative = resource[prefix.Length..].Replace('\\', '/');
@@ -96,6 +95,14 @@ public sealed class ScriptRepository
             AtomicWrite(ledgerPath, JsonSerializer.Serialize(installed, JsonOptions), new UTF8Encoding(false));
             ReloadCategories();
         }
+    }
+
+    // A damaged ledger must not stop the application from starting. Without it, only bundled scripts whose files
+    // are missing are written again; existing scripts and metadata are never overwritten.
+    private static HashSet<string> ReadLedger(string path)
+    {
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(path)) ?? new() : new(); }
+        catch (JsonException) { return new(); }
     }
 
     /// <summary>Fills translations that a newer build ships for an already installed bundled script; existing translations are never replaced.</summary>
@@ -564,6 +571,9 @@ public sealed class ScriptRepository
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    // Windows device names cannot be file names even with an extension ("COM3.ps1"); COM¹–COM³ and LPT¹–LPT³ are reserved too.
+    private static readonly Regex ReservedDeviceName = new(@"^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\..*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string SafeFileName(string title)
     {
         var value = title.Trim();
@@ -571,8 +581,7 @@ public sealed class ScriptRepository
         value = value.TrimEnd('.', ' ');
         if (value.Length > 100) value = value[..100].TrimEnd('.', ' ');
         if (string.IsNullOrWhiteSpace(value)) value = "Untitled";
-        var reserved = new[] { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "LPT1", "LPT2" };
-        if (reserved.Contains(value, StringComparer.OrdinalIgnoreCase)) value = "Script_" + value;
+        if (ReservedDeviceName.IsMatch(value)) value = "Script_" + value;
         return value;
     }
 

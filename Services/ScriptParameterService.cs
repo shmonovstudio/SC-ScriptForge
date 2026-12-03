@@ -21,6 +21,7 @@ public sealed class ScriptParameterService
         var fingerprint = await Task.Run(() => Fingerprint(path), cancellationToken);
         var info = PowerShellHost.StartInfo(engine, PowerShellHost.ReadRuntimeScript("InspectScript.ps1"));
         info.Environment["SC_INSPECT_PATH"] = path;
+        info.Environment[LibraryLocalization.EnvironmentVariable] = LibraryLocalization.Language;
         using var process = Process.Start(info) ?? throw new IOException(L("Не удалось открыть PowerShell для чтения параметров.", "Could not open PowerShell to read parameters."));
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync();

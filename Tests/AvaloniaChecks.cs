@@ -137,6 +137,11 @@ internal static partial class Checks
         var backup = Path.Combine(_root, Guid.NewGuid() + ".zip"); repository.CreateBackup(backup); Check(File.Exists(backup), "ZIP backup outside Data");
         var traversal = false; try { repository.RestoreFromTrash(new() { Folder = Path.Combine(root, ".trash", "missing"), OriginalRelativePath = "..\\escape.ps1" }); } catch (Exception) { traversal = true; }
         Check(traversal, "trash path traversal rejected");
+        var device = repository.Create("COM3", "Windows", "", "", [], false, "Draft");
+        Check(Path.GetFileName(device.FilePath) == "Script_COM3.ps1" && File.Exists(device.FilePath), "Windows device names such as COM3 never become script file names");
+        var damaged = Fixture("damaged-ledger"); File.WriteAllText(Path.Combine(damaged, ".bundled-scripts.json"), "{ not json");
+        var started = true; try { new ScriptRepository(damaged).InstallBundledScripts(); } catch (Exception) { started = false; }
+        Check(started && JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(Path.Combine(damaged, ".bundled-scripts.json")))?.Count > 0, "a damaged bundled-scripts ledger does not stop the application from starting");
         Check(DiffService.Compare("a\nb", "a\nc").Any(l => l.Kind == DiffKind.Added) && DiffService.Compare("a\nb", "a\nc").Any(l => l.Kind == DiffKind.Removed), "version comparison detects changes");
     }
     private static async Task PermissionsAsync()
@@ -228,6 +233,16 @@ internal static partial class Checks
         var childExited = false;
         if (int.TryParse(pidLine?[10..], out var childPid)) { try { using var child = Process.GetProcessById(childPid); childExited = child.HasExited; } catch (ArgumentException) { childExited = true; } }
         Check(childResult.TimedOut && childExited, "Windows Job Object terminates spawned descendants on deadline");
+        // The script finishes at once, but its child inherited the output pipes and keeps them open.
+        var heirScript = Path.Combine(root, "inheriting-child.ps1");
+        File.WriteAllText(heirScript, "$info = New-Object Diagnostics.ProcessStartInfo; $info.FileName='" + executable + "'; $info.Arguments='-NoProfile -NonInteractive -Command Start-Sleep -Seconds 60'; $info.UseShellExecute=$false; $info.CreateNoWindow=$true; $child=[Diagnostics.Process]::Start($info); Write-Output ('ChildPid: ' + $child.Id); exit 0", new UTF8Encoding(true));
+        var heirOutput = new Output(); var heirWatch = Stopwatch.StartNew();
+        var heirResult = await new ScriptExecutionService(root).RunAsync(new(heirScript, ScriptParameterService.Fingerprint(heirScript), engines.First(), [], []) { Timeout = TimeSpan.FromSeconds(40) }, heirOutput);
+        heirWatch.Stop();
+        var heirExited = false;
+        if (int.TryParse(heirOutput.Lines.FirstOrDefault(l => l.Text.StartsWith("ChildPid: "))?.Text[10..], out var heirPid)) { try { using var child = Process.GetProcessById(heirPid); heirExited = child.WaitForExit(5000); } catch (ArgumentException) { heirExited = true; } }
+        Check(heirResult is { TimedOut: false, Cancelled: false, ExitCode: 0 } && heirWatch.Elapsed < TimeSpan.FromSeconds(25) && heirExited,
+            "a finished script is not held until the deadline by a descendant that inherited its output");
     }
     private static T Named<T>(Visual root, string name) where T : Control => root.GetVisualDescendants().OfType<T>().First(c => c.Name == name);
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

@@ -6,14 +6,18 @@ try {
     $tokens = $null; $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
     if ($parseErrors.Count -gt 0) {
+        $english = $env:SC_SCRIPTFORGE_LANGUAGE -eq 'en'
         $lines = $ast.Extent.Text -split "\r?\n"
         $details = @($parseErrors | Select-Object -First 10 | ForEach-Object {
             $line = $_.Extent.StartLineNumber
-            $source = $lines[$line - 1].Trim()
+            # An error at the end of the file can point past the last line; never hide it behind a null-reference error.
+            $source = if ($line -ge 1 -and $line -le $lines.Count) { ([string]$lines[$line - 1]).Trim() } else { '' }
             if ($source.Length -gt 300) { $source = $source.Substring(0, 300) + '…' }
-            "Строка $line, столбец $($_.Extent.StartColumnNumber): $($_.Message)`n    $source"
+            $position = if ($english) { "Line $line, column $($_.Extent.StartColumnNumber)" } else { "Строка $line, столбец $($_.Extent.StartColumnNumber)" }
+            "${position}: $($_.Message)`n    $source"
         })
-        throw ("Ошибка синтаксиса PowerShell.`n" + ($details -join "`n`n"))
+        $heading = if ($english) { 'PowerShell syntax error.' } else { 'Ошибка синтаксиса PowerShell.' }
+        throw ($heading + "`n" + ($details -join "`n`n"))
     }
     $help = $null
     try { $help = $ast.GetHelpContent() } catch { }
